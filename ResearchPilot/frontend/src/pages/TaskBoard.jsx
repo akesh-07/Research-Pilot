@@ -13,7 +13,24 @@ import {
   FileText, 
   Globe, 
   Calendar, 
-  Users 
+  Users,
+  Lightbulb,
+  GitMerge,
+  AlertTriangle,
+  FlaskConical,
+  Target,
+  ShieldCheck,
+  ThumbsUp,
+  ThumbsDown,
+  Scale,
+  Wrench,
+  Award,
+  ClipboardCheck,
+  Compass,
+  Download,
+  Layers,
+  ArrowRightCircle,
+  Zap
 } from 'lucide-react';
 import api from '../services/api';
 
@@ -32,7 +49,11 @@ export default function TaskBoard() {
     }));
   });
   const [isExecuting, setIsExecuting] = useState(false);
+  const [fastMode, setFastMode] = useState(true);
   const [literatureResults, setLiteratureResults] = useState(null);
+  const [hypothesisResults, setHypothesisResults] = useState(null);
+  const [criticResults, setCriticResults] = useState(null);
+  const [plannerResults, setPlannerResults] = useState(null);
 
   if (!initialWorkflow) {
     return (
@@ -49,14 +70,18 @@ export default function TaskBoard() {
     
     // Find literature task
     const litTaskIndex = tasks.findIndex(t => t.agent === "Literature Search Agent" || t.agent.includes("Literature"));
-    
-    if (litTaskIndex !== -1) {
+    let litData = literatureResults;
+    let litSucceeded = litTaskIndex === -1 || tasks[litTaskIndex]?.status === 'completed';
+
+    if (litTaskIndex !== -1 && tasks[litTaskIndex]?.status !== 'completed') {
       // Mark as in-progress
       setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'in-progress' } : t));
       
       try {
         const response = await api.post('/literature/summarize', researchContext);
-        setLiteratureResults(response.data);
+        litData = response.data;
+        setLiteratureResults(litData);
+        litSucceeded = true;
         
         // Mark as completed
         setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'completed' } : t));
@@ -66,9 +91,170 @@ export default function TaskBoard() {
         setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'pending' } : t));
       }
     }
+
+    // Run Hypothesis Generator Agent next if Literature stage succeeded
+    const hypTaskIndex = tasks.findIndex(t => t.agent === "Hypothesis Generator Agent" || t.agent.includes("Hypothesis"));
+    let hypData = hypothesisResults;
+    let hypSucceeded = hypTaskIndex === -1 || tasks[hypTaskIndex]?.status === 'completed';
+    const combinedSummaries = litData?.summaries || [
+      ...(litData?.uploaded_summaries || []),
+      ...(litData?.discovered_papers || [])
+    ];
+
+    if (litSucceeded && hypTaskIndex !== -1 && tasks[hypTaskIndex]?.status !== 'completed') {
+      setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'in-progress' } : t));
+
+      try {
+        const hypPayload = {
+          research_question: researchContext?.research_question || '',
+          goals: researchContext?.goals || null,
+          constraints: researchContext?.constraints || null,
+          supervisor_task: tasks[hypTaskIndex]?.task || null,
+          literature_summaries: combinedSummaries,
+          literature_synthesis: litData?.synthesis || '',
+          num_hypotheses: 4,
+          fast_mode: fastMode
+        };
+        const hypResponse = await api.post('/hypothesis/generate', hypPayload);
+        hypData = hypResponse.data;
+        setHypothesisResults(hypData);
+        hypSucceeded = true;
+        setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'completed' } : t));
+      } catch (error) {
+        console.error("Hypothesis Generator Agent failed:", error);
+        alert("Failed to execute Hypothesis Generator Agent.");
+        setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'pending' } : t));
+      }
+    }
+
+    // Run Critic & Evidence Agent next if Hypothesis stage succeeded
+    const criticTaskIndex = tasks.findIndex(t => t.agent === "Critic & Evidence Agent" || t.agent.includes("Critic"));
+    let criticData = criticResults;
+    let criticSucceeded = criticTaskIndex === -1 || tasks[criticTaskIndex]?.status === 'completed';
+
+    if (hypSucceeded && criticTaskIndex !== -1 && tasks[criticTaskIndex]?.status !== 'completed') {
+      setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'in-progress' } : t));
+
+      try {
+        const criticPayload = {
+          research_question: researchContext?.research_question || '',
+          goals: researchContext?.goals || null,
+          constraints: researchContext?.constraints || null,
+          supervisor_task: tasks[criticTaskIndex]?.task || null,
+          hypotheses: hypData?.hypotheses || [],
+          research_gaps: hypData?.research_gaps || [],
+          literature_summaries: combinedSummaries,
+          literature_synthesis: litData?.synthesis || '',
+          fast_mode: fastMode
+        };
+        const criticResponse = await api.post('/critic/evaluate', criticPayload);
+        criticData = criticResponse.data;
+        setCriticResults(criticData);
+        criticSucceeded = true;
+        setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'completed' } : t));
+      } catch (error) {
+        console.error("Critic & Evidence Agent failed:", error);
+        alert("Failed to execute Critic & Evidence Agent.");
+        setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'pending' } : t));
+      }
+    }
+
+    // Run Refinement & Research Planner Agent (+ Research Plan Compilation) next if Critic stage succeeded
+    const plannerTaskIndex = tasks.findIndex(
+      t => t.agent === "Refinement & Research Planner Agent" || t.agent.includes("Refinement")
+    );
+    const compileTaskIndex = tasks.findIndex(
+      t => t.agent === "Research Plan Compilation" || t.agent.includes("Compilation")
+    );
+
+    if (criticSucceeded && plannerTaskIndex !== -1 && tasks[plannerTaskIndex]?.status !== 'completed') {
+      setTasks(prev => prev.map((t, i) => i === plannerTaskIndex ? { ...t, status: 'in-progress' } : t));
+
+      try {
+        const plannerPayload = {
+          research_question: researchContext?.research_question || '',
+          goals: researchContext?.goals || null,
+          constraints: researchContext?.constraints || null,
+          supervisor_task: tasks[plannerTaskIndex]?.task || null,
+          compilation_task: compileTaskIndex !== -1 ? tasks[compileTaskIndex]?.task : null,
+          hypotheses: hypData?.hypotheses || [],
+          critiques: criticData?.critiques || [],
+          top_recommended_hypothesis_id: criticData?.top_recommended_hypothesis_id || null,
+          literature_summaries: combinedSummaries,
+          literature_synthesis: litData?.synthesis || '',
+          fast_mode: fastMode
+        };
+        const plannerResponse = await api.post('/planner/refine-and-plan', plannerPayload);
+        setPlannerResults(plannerResponse.data);
+
+        setTasks(prev => prev.map((t, i) => {
+          if (i === plannerTaskIndex || (compileTaskIndex !== -1 && i === compileTaskIndex)) {
+            return { ...t, status: 'completed' };
+          }
+          return t;
+        }));
+      } catch (error) {
+        console.error("Refinement & Research Planner Agent failed:", error);
+        alert("Failed to execute Refinement & Research Planner Agent.");
+        setTasks(prev => prev.map((t, i) => i === plannerTaskIndex ? { ...t, status: 'pending' } : t));
+      }
+    }
     
-    // For now we stop after Literature Agent
     setIsExecuting(false);
+  };
+
+  const downloadResearchPlanMarkdown = () => {
+    if (!plannerResults?.research_plan) return;
+    const plan = plannerResults.research_plan;
+    const lines = [
+      `# ${plan.plan_title}`,
+      '',
+      `**Research Question:** ${plannerResults.research_question}`,
+      plan.timeline_summary ? `**Timeline Summary:** ${plan.timeline_summary}` : '',
+      '',
+      `## Objective`,
+      plan.objective,
+      '',
+      `## Primary Refined Hypothesis`,
+      plan.primary_hypothesis,
+      '',
+      ...(plannerResults.refined_hypotheses?.length
+        ? [
+            `## Refined Hypotheses`,
+            ...plannerResults.refined_hypotheses.flatMap(rh => [
+              `### ${rh.hypothesis_id}: ${rh.refined_title}${rh.is_primary_refined ? ' (Primary)' : ''}`,
+              `- **Statement:** ${rh.refined_statement}`,
+              `- **Rationale:** ${rh.refinement_rationale}`,
+              ...(rh.critic_feedback_addressed?.length ? [`- **Critic Feedback Addressed:** ${rh.critic_feedback_addressed.join('; ')}`] : []),
+              ''
+            ])
+          ]
+        : []),
+      `## Methodology Phases`,
+      ...(plan.methodology_phases || []).flatMap(ph => [
+        `### ${ph.phase_id}: ${ph.phase_name} (${ph.timeline})`,
+        ...(ph.methods?.length ? [`- **Methods:** ${ph.methods.join('; ')}`] : []),
+        ...(ph.assays_or_tools?.length ? [`- **Tools / Assays:** ${ph.assays_or_tools.join('; ')}`] : []),
+        ...(ph.deliverables?.length ? [`- **Deliverables:** ${ph.deliverables.join('; ')}`] : []),
+        ...(ph.success_criteria ? [`- **Success Criteria:** ${ph.success_criteria}`] : []),
+        ''
+      ]),
+      ...(plan.required_resources?.length ? [`## Required Resources`, ...plan.required_resources.map(r => `- ${r}`), ''] : []),
+      ...(plan.expected_results?.length ? [`## Expected Results`, ...plan.expected_results.map(r => `- ${r}`), ''] : []),
+      `## Interpretation & Go/No-Go Criteria`,
+      plan.interpretation_guide,
+      '',
+      ...(plan.next_steps?.length ? [`## Next Steps`, ...plan.next_steps.map((s, i) => `${i + 1}. ${s}`), ''] : []),
+      ...(plan.risk_mitigations?.length ? [`## Risk Mitigations`, ...plan.risk_mitigations.map(m => `- ${m}`), ''] : [])
+    ].filter(line => line !== undefined);
+
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'ResearchPilot_Plan.md';
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   // Helper getters to handle both new schema and legacy array formats
@@ -102,14 +288,35 @@ export default function TaskBoard() {
           </div>
         </div>
         
-        <button 
-          onClick={startResearch} 
-          disabled={isExecuting || tasks.every(t => t.status === 'completed')}
-          className="btn-primary flex items-center gap-2 py-3 px-6 text-lg font-bold shadow-lg shadow-primary/20"
-        >
-          {isExecuting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5 fill-current" />}
-          {isExecuting ? "Executing Pipeline..." : "Execute Drug Discovery Pipeline"}
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <label
+            title="Skips hidden Qwen3 <think> tokens on Hypothesis, Critic & Planner for faster runs on local GPUs. Supervisor & Literature always run in fast mode."
+            className={`flex items-center gap-2 px-3.5 py-2.5 rounded-lg border text-sm font-medium cursor-pointer select-none transition-colors ${
+              fastMode
+                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                : 'bg-surface border-border text-textSecondary hover:text-textPrimary'
+            } ${isExecuting ? 'opacity-60 pointer-events-none' : ''}`}
+          >
+            <input
+              type="checkbox"
+              checked={fastMode}
+              onChange={(e) => setFastMode(e.target.checked)}
+              disabled={isExecuting}
+              className="sr-only"
+            />
+            <Zap className={`w-4 h-4 ${fastMode ? 'text-amber-400 fill-amber-400/30' : 'text-textSecondary'}`} />
+            <span>{fastMode ? 'Fast Mode (No <think>)' : 'Deep Thinking Mode'}</span>
+          </label>
+
+          <button 
+            onClick={startResearch} 
+            disabled={isExecuting || tasks.every(t => t.status === 'completed')}
+            className="btn-primary flex items-center gap-2 py-3 px-6 text-lg font-bold shadow-lg shadow-primary/20"
+          >
+            {isExecuting ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5 fill-current" />}
+            {isExecuting ? "Executing Pipeline..." : "Execute Drug Discovery Pipeline"}
+          </button>
+        </div>
       </div>
 
       {/* Task Pipeline List */}
@@ -341,6 +548,797 @@ export default function TaskBoard() {
                 </div>
               )}
             </>
+          )}
+        </div>
+      )}
+
+      {/* Hypothesis Generator Agent Results Section */}
+      {hypothesisResults && (
+        <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700 space-y-8">
+          <div className="flex items-center justify-between border-b border-border pb-4">
+            <h2 className="text-2xl font-bold flex items-center gap-3">
+              <Lightbulb className="w-7 h-7 text-amber-400" />
+              Generated Drug Discovery Hypotheses
+            </h2>
+            <span className="text-xs px-3 py-1 bg-surface border border-border text-textSecondary rounded-full">
+              {hypothesisResults.hypotheses?.length || 0} Hypotheses • {hypothesisResults.research_gaps?.length || 0} Gaps • {hypothesisResults.cross_paper_connections?.length || 0} Cross-Paper Links
+            </span>
+          </div>
+
+          {/* Overall Reasoning Summary */}
+          {hypothesisResults.overall_reasoning_summary && (
+            <div className="card bg-gradient-to-br from-surface to-surface/80 border border-amber-500/40 relative overflow-hidden">
+              <div className="absolute top-0 left-0 w-1.5 h-full bg-gradient-to-b from-amber-400 via-orange-500 to-primary" />
+              <div className="ml-2">
+                <div className="flex items-center gap-2 text-amber-400 font-bold text-sm uppercase tracking-wider mb-2">
+                  <Sparkles className="w-4 h-4" />
+                  Evidence-Based Reasoning Summary
+                </div>
+                <p className="text-textPrimary text-sm md:text-base leading-relaxed bg-background/60 p-4 rounded-lg border border-border/80">
+                  {hypothesisResults.overall_reasoning_summary}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Research Gaps & Cross-Paper Connections */}
+          {(hypothesisResults.research_gaps?.length > 0 || hypothesisResults.cross_paper_connections?.length > 0) && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              {/* Research Gaps */}
+              {hypothesisResults.research_gaps?.length > 0 && (
+                <div className="card bg-surface/60 border border-amber-500/20 space-y-4">
+                  <div className="flex items-center gap-2">
+                    <Target className="w-5 h-5 text-amber-400" />
+                    <h3 className="text-lg font-bold text-textPrimary">Identified Research Gaps</h3>
+                  </div>
+                  <div className="space-y-3">
+                    {hypothesisResults.research_gaps.map((gap, i) => (
+                      <div key={gap.gap_id || i} className="bg-background/50 p-4 rounded-lg border border-border/70">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                            {gap.gap_id}
+                          </span>
+                          <h4 className="font-semibold text-sm text-white">{gap.title}</h4>
+                        </div>
+                        <p className="text-xs text-textSecondary leading-relaxed mt-1">{gap.description}</p>
+                        {gap.supporting_sources?.length > 0 && (
+                          <p className="text-[11px] text-textSecondary mt-2">
+                            <span className="font-semibold text-textPrimary">Sources:</span> {gap.supporting_sources.join(', ')}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Cross-Paper Connections */}
+              {hypothesisResults.cross_paper_connections?.length > 0 && (
+                <div className="card bg-surface/60 border border-cyan-500/20 space-y-4">
+                  <div className="flex items-center gap-2">
+                    <GitMerge className="w-5 h-5 text-cyan-400" />
+                    <h3 className="text-lg font-bold text-textPrimary">Cross-Paper Connections</h3>
+                  </div>
+                  <div className="space-y-3">
+                    {hypothesisResults.cross_paper_connections.map((conn, i) => (
+                      <div key={conn.connection_id || i} className="bg-background/50 p-4 rounded-lg border border-border/70">
+                        <div className="flex items-center gap-2 mb-1">
+                          <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                            {conn.connection_id}
+                          </span>
+                          <h4 className="font-semibold text-sm text-white">{conn.theme}</h4>
+                        </div>
+                        <p className="text-xs text-textSecondary leading-relaxed mt-1">{conn.insight}</p>
+                        {conn.papers_involved?.length > 0 && (
+                          <p className="text-[11px] text-textSecondary mt-2">
+                            <span className="font-semibold text-textPrimary">Linked Papers:</span> {conn.papers_involved.join(' ↔ ')}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Hypotheses List */}
+          {hypothesisResults.hypotheses?.length > 0 && (
+            <div className="space-y-5">
+              <div className="flex items-center gap-2">
+                <FlaskConical className="w-5 h-5 text-primary" />
+                <h3 className="text-xl font-bold text-textPrimary">Candidate Hypotheses (Diverse Perspectives)</h3>
+              </div>
+
+              <div className="grid grid-cols-1 gap-6">
+                {hypothesisResults.hypotheses.map((hyp, idx) => (
+                  <div
+                    key={hyp.id || idx}
+                    className={`card relative overflow-hidden border transition-all duration-300 ${
+                      hyp.is_primary
+                        ? 'bg-surface/80 border-amber-400/50 shadow-xl shadow-amber-500/5'
+                        : 'bg-surface/60 border-border hover:border-primary/40'
+                    }`}
+                  >
+                    <div
+                      className={`absolute top-0 left-0 w-1.5 h-full ${
+                        hyp.is_primary ? 'bg-gradient-to-b from-amber-400 to-orange-500' : 'bg-primary/70'
+                      }`}
+                    />
+                    <div className="ml-2 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono font-bold px-2.5 py-1 rounded bg-primary/20 text-primary border border-primary/30">
+                            {hyp.id}
+                          </span>
+                          {hyp.is_primary && (
+                            <span className="text-xs font-bold px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                              Primary Hypothesis
+                            </span>
+                          )}
+                          <span className="text-xs px-2.5 py-1 rounded bg-background/70 text-textSecondary border border-border">
+                            {hyp.perspective}
+                          </span>
+                          {hyp.addressed_gap && (
+                            <span className="text-xs px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                              Addresses {hyp.addressed_gap}
+                            </span>
+                          )}
+                        </div>
+
+                        {hyp.confidence_score !== null && hyp.confidence_score !== undefined && (
+                          <span className="text-xs font-semibold px-2.5 py-1 rounded bg-background/70 border border-border text-textPrimary">
+                            Confidence: {Math.round(hyp.confidence_score * 100)}%
+                          </span>
+                        )}
+                      </div>
+
+                      <div>
+                        <h4 className="text-lg font-bold text-white mb-2">{hyp.title}</h4>
+                        <p className="text-textPrimary text-sm leading-relaxed bg-background/60 p-4 rounded-lg border border-border">
+                          {hyp.statement}
+                        </p>
+                      </div>
+
+                      <div>
+                        <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
+                          Mechanistic Rationale
+                        </span>
+                        <p className="text-textSecondary text-sm leading-relaxed">{hyp.mechanistic_rationale}</p>
+                      </div>
+
+                      {hyp.cross_paper_synthesis && (
+                        <div>
+                          <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
+                            Cross-Paper Synthesis
+                          </span>
+                          <p className="text-textSecondary text-sm leading-relaxed">{hyp.cross_paper_synthesis}</p>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {hyp.evidence_basis?.length > 0 && (
+                          <div className="bg-background/40 p-4 rounded-lg border border-border/60">
+                            <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider block mb-2">
+                              Evidence Basis
+                            </span>
+                            <ul className="space-y-1.5">
+                              {hyp.evidence_basis.map((ev, i) => (
+                                <li key={i} className="flex items-start gap-2 text-xs text-textPrimary">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                                  <span>{ev}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {hyp.testable_predictions?.length > 0 && (
+                          <div className="bg-background/40 p-4 rounded-lg border border-border/60">
+                            <span className="text-xs font-bold text-primary uppercase tracking-wider block mb-2">
+                              Testable Predictions
+                            </span>
+                            <ul className="space-y-1.5">
+                              {hyp.testable_predictions.map((pred, i) => (
+                                <li key={i} className="flex items-start gap-2 text-xs text-textPrimary">
+                                  <FlaskConical className="w-3.5 h-3.5 text-primary shrink-0 mt-0.5" />
+                                  <span>{pred}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+
+                      {hyp.potential_risks?.length > 0 && (
+                        <div className="bg-red-500/5 p-3.5 rounded-lg border border-red-500/20">
+                          <span className="text-xs font-bold text-red-400 uppercase tracking-wider flex items-center gap-1.5 mb-1.5">
+                            <AlertTriangle className="w-3.5 h-3.5" />
+                            Key Assumptions & Risks (For Critic Agent)
+                          </span>
+                          <ul className="list-disc list-inside space-y-1 text-xs text-textSecondary">
+                            {hyp.potential_risks.map((risk, i) => (
+                              <li key={i}>{risk}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Critic & Evidence Agent Results Section */}
+      {criticResults && (
+        <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700 space-y-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+            <h2 className="text-2xl font-bold flex items-center gap-3">
+              <ShieldCheck className="w-7 h-7 text-rose-400" />
+              Critic &amp; Evidence Evaluation
+            </h2>
+            <div className="flex items-center gap-2">
+              {criticResults.top_recommended_hypothesis_id && (
+                <span className="text-xs font-bold px-3 py-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 rounded-full flex items-center gap-1.5">
+                  <Award className="w-3.5 h-3.5" />
+                  Top Lead: {criticResults.top_recommended_hypothesis_id}
+                </span>
+              )}
+              <span className="text-xs px-3 py-1 bg-surface border border-border text-textSecondary rounded-full">
+                {criticResults.critiques?.length || 0} Evaluated
+              </span>
+            </div>
+          </div>
+
+          {/* Executive Critique Summary & Ranking */}
+          {(criticResults.overall_critique_summary || criticResults.ranked_hypothesis_ids?.length > 0) && (
+            <div className="card bg-gradient-to-br from-surface to-surface/80 border border-rose-500/40 relative overflow-hidden">
+              <div className="absolute top-0 left-0 w-1.5 h-full bg-gradient-to-b from-rose-400 via-red-500 to-amber-500" />
+              <div className="ml-2 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-rose-400 font-bold text-sm uppercase tracking-wider">
+                    <Scale className="w-4 h-4" />
+                    Scientific Rigor &amp; Evidence Verdict
+                  </div>
+                  {criticResults.ranked_hypothesis_ids?.length > 0 && (
+                    <div className="flex items-center gap-1.5 text-xs text-textSecondary">
+                      <span>Ranking:</span>
+                      {criticResults.ranked_hypothesis_ids.map((id, i) => (
+                        <span
+                          key={id}
+                          className={`px-2 py-0.5 rounded font-mono font-bold border ${
+                            i === 0
+                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                              : 'bg-background/60 text-textPrimary border-border'
+                          }`}
+                        >
+                          #{i + 1} {id}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                {criticResults.overall_critique_summary && (
+                  <p className="text-textPrimary text-sm md:text-base leading-relaxed bg-background/60 p-4 rounded-lg border border-border/80">
+                    {criticResults.overall_critique_summary}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Individual Hypothesis Critiques */}
+          {criticResults.critiques?.length > 0 && (
+            <div className="grid grid-cols-1 gap-6">
+              {criticResults.critiques.map((critique, idx) => {
+                const verdictLower = (critique.verdict || '').toLowerCase();
+                let verdictClass = 'bg-amber-500/20 text-amber-300 border-amber-500/40';
+                let accentClass = 'bg-amber-500';
+                if (verdictLower.includes('strong')) {
+                  verdictClass = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+                  accentClass = 'bg-emerald-500';
+                } else if (verdictLower.includes('weak') || verdictLower.includes('refut')) {
+                  verdictClass = 'bg-red-500/20 text-red-300 border-red-500/40';
+                  accentClass = 'bg-red-500';
+                } else if (verdictLower.includes('speculative') || verdictLower.includes('high risk')) {
+                  verdictClass = 'bg-orange-500/20 text-orange-300 border-orange-500/40';
+                  accentClass = 'bg-orange-500';
+                }
+
+                const isTop = critique.hypothesis_id === criticResults.top_recommended_hypothesis_id;
+
+                return (
+                  <div
+                    key={critique.hypothesis_id || idx}
+                    className={`card relative overflow-hidden border transition-all duration-300 ${
+                      isTop
+                        ? 'bg-surface/80 border-emerald-500/40 shadow-xl shadow-emerald-500/5'
+                        : 'bg-surface/60 border-rose-500/25'
+                    }`}
+                  >
+                    <div className={`absolute top-0 left-0 w-1.5 h-full ${accentClass}`} />
+                    <div className="ml-2 space-y-4">
+                      {/* Header */}
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono font-bold px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                            {critique.hypothesis_id}
+                          </span>
+                          <span className={`text-xs font-bold px-2.5 py-1 rounded border ${verdictClass}`}>
+                            {critique.verdict}
+                          </span>
+                          {isTop && (
+                            <span className="text-xs font-bold px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                              Recommended Lead
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="px-2.5 py-1 rounded bg-background/70 border border-border font-semibold text-white">
+                            Overall: {Math.round((critique.overall_score || 0) * 100)}%
+                          </span>
+                          {critique.plausibility_score !== null && critique.plausibility_score !== undefined && (
+                            <span className="px-2 py-1 rounded bg-background/50 border border-border/70 text-textSecondary">
+                              Plausibility: {Math.round(critique.plausibility_score * 100)}%
+                            </span>
+                          )}
+                          {critique.novelty_score !== null && critique.novelty_score !== undefined && (
+                            <span className="px-2 py-1 rounded bg-background/50 border border-border/70 text-textSecondary">
+                              Novelty: {Math.round(critique.novelty_score * 100)}%
+                            </span>
+                          )}
+                          {critique.testability_score !== null && critique.testability_score !== undefined && (
+                            <span className="px-2 py-1 rounded bg-background/50 border border-border/70 text-textSecondary">
+                              Testability: {Math.round(critique.testability_score * 100)}%
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <h4 className="text-lg font-bold text-white">{critique.hypothesis_title}</h4>
+
+                      {/* Plausibility, Novelty, Testability */}
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div className="bg-background/50 p-4 rounded-lg border border-border/70">
+                          <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
+                            Scientific Plausibility
+                          </span>
+                          <p className="text-xs text-textPrimary leading-relaxed">{critique.scientific_plausibility}</p>
+                        </div>
+                        <div className="bg-background/50 p-4 rounded-lg border border-border/70">
+                          <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
+                            Novelty Check
+                          </span>
+                          <p className="text-xs text-textPrimary leading-relaxed">{critique.novelty_check}</p>
+                        </div>
+                        <div className="bg-background/50 p-4 rounded-lg border border-border/70">
+                          <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
+                            Testability
+                          </span>
+                          <p className="text-xs text-textPrimary leading-relaxed">{critique.testability}</p>
+                        </div>
+                      </div>
+
+                      {/* Supporting vs Contradicting Evidence */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="bg-emerald-500/5 p-4 rounded-lg border border-emerald-500/20">
+                          <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5 mb-2">
+                            <ThumbsUp className="w-3.5 h-3.5" />
+                            Supporting Evidence
+                          </span>
+                          {critique.supporting_evidence?.length > 0 ? (
+                            <ul className="space-y-1.5">
+                              {critique.supporting_evidence.map((item, i) => (
+                                <li key={i} className="flex items-start gap-2 text-xs text-textPrimary">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-xs text-textSecondary">No direct supporting evidence cited.</p>
+                          )}
+                        </div>
+
+                        <div className="bg-rose-500/5 p-4 rounded-lg border border-rose-500/20">
+                          <span className="text-xs font-bold text-rose-400 uppercase tracking-wider flex items-center gap-1.5 mb-2">
+                            <ThumbsDown className="w-3.5 h-3.5" />
+                            Contradicting Evidence &amp; Limits
+                          </span>
+                          {critique.contradicting_evidence?.length > 0 ? (
+                            <ul className="space-y-1.5">
+                              {critique.contradicting_evidence.map((item, i) => (
+                                <li key={i} className="flex items-start gap-2 text-xs text-textPrimary">
+                                  <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          ) : (
+                            <p className="text-xs text-textSecondary">No direct contradicting evidence identified.</p>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Assumption Checking & Weaknesses */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {critique.assumption_checking?.length > 0 && (
+                          <div className="bg-background/40 p-4 rounded-lg border border-border/60">
+                            <span className="text-xs font-bold text-amber-300 uppercase tracking-wider block mb-2">
+                              Assumption Checking
+                            </span>
+                            <ul className="list-disc list-inside space-y-1 text-xs text-textSecondary">
+                              {critique.assumption_checking.map((a, i) => (
+                                <li key={i}>{a}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {critique.weaknesses?.length > 0 && (
+                          <div className="bg-red-500/5 p-4 rounded-lg border border-red-500/20">
+                            <span className="text-xs font-bold text-red-400 uppercase tracking-wider block mb-2">
+                              Identified Weaknesses
+                            </span>
+                            <ul className="list-disc list-inside space-y-1 text-xs text-textSecondary">
+                              {critique.weaknesses.map((w, i) => (
+                                <li key={i}>{w}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Evidence Gaps & Mitigations */}
+                      {(critique.evidence_gaps?.length > 0 || critique.recommended_mitigations?.length > 0) && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          {critique.evidence_gaps?.length > 0 && (
+                            <div className="bg-background/40 p-3.5 rounded-lg border border-border/60">
+                              <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1.5">
+                                Evidence Gaps
+                              </span>
+                              <ul className="list-disc list-inside space-y-1 text-xs text-textSecondary">
+                                {critique.evidence_gaps.map((g, i) => (
+                                  <li key={i}>{g}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {critique.recommended_mitigations?.length > 0 && (
+                            <div className="bg-primary/5 p-3.5 rounded-lg border border-primary/20">
+                              <span className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5 mb-1.5">
+                                <Wrench className="w-3.5 h-3.5" />
+                                Recommended Mitigations (For Planner)
+                              </span>
+                              <ul className="list-disc list-inside space-y-1 text-xs text-textPrimary">
+                                {critique.recommended_mitigations.map((m, i) => (
+                                  <li key={i}>{m}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Refinement & Research Planner Agent Results Section */}
+      {plannerResults && (
+        <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700 space-y-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
+            <h2 className="text-2xl font-bold flex items-center gap-3">
+              <ClipboardCheck className="w-7 h-7 text-teal-400" />
+              Refined Hypotheses &amp; Detailed Research Plan
+            </h2>
+            <div className="flex items-center gap-3">
+              <span className="text-xs px-3 py-1 bg-surface border border-border text-textSecondary rounded-full">
+                {plannerResults.refined_hypotheses?.length || 0} Refined • {plannerResults.research_plan?.methodology_phases?.length || 0} Phases
+              </span>
+              {plannerResults.research_plan && (
+                <button
+                  onClick={downloadResearchPlanMarkdown}
+                  className="flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/40 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export Plan (.md)
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Overall Refinement Summary */}
+          {plannerResults.overall_summary && (
+            <div className="card bg-gradient-to-br from-surface to-surface/80 border border-teal-500/40 relative overflow-hidden">
+              <div className="absolute top-0 left-0 w-1.5 h-full bg-gradient-to-b from-teal-400 via-cyan-500 to-primary" />
+              <div className="ml-2">
+                <div className="flex items-center gap-2 text-teal-400 font-bold text-sm uppercase tracking-wider mb-2">
+                  <Compass className="w-4 h-4" />
+                  Refinement Strategy Summary
+                </div>
+                <p className="text-textPrimary text-sm md:text-base leading-relaxed bg-background/60 p-4 rounded-lg border border-border/80">
+                  {plannerResults.overall_summary}
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Refined Hypotheses */}
+          {plannerResults.refined_hypotheses?.length > 0 && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-teal-400" />
+                <h3 className="text-xl font-bold text-textPrimary">Refined Hypotheses (Post-Critic Feedback)</h3>
+              </div>
+
+              <div className="grid grid-cols-1 gap-5">
+                {plannerResults.refined_hypotheses.map((rh, idx) => (
+                  <div
+                    key={rh.hypothesis_id || idx}
+                    className={`card relative overflow-hidden border transition-all duration-300 ${
+                      rh.is_primary_refined
+                        ? 'bg-surface/80 border-teal-400/50 shadow-xl shadow-teal-500/5'
+                        : 'bg-surface/60 border-border'
+                    }`}
+                  >
+                    <div
+                      className={`absolute top-0 left-0 w-1.5 h-full ${
+                        rh.is_primary_refined ? 'bg-gradient-to-b from-teal-400 to-cyan-500' : 'bg-teal-500/50'
+                      }`}
+                    />
+                    <div className="ml-2 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-mono font-bold px-2.5 py-1 rounded bg-teal-500/20 text-teal-300 border border-teal-500/30">
+                            {rh.hypothesis_id}
+                          </span>
+                          {rh.is_primary_refined && (
+                            <span className="text-xs font-bold px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                              Primary Refined Lead
+                            </span>
+                          )}
+                        </div>
+                        {rh.updated_confidence !== null && rh.updated_confidence !== undefined && (
+                          <span className="text-xs font-semibold px-2.5 py-1 rounded bg-background/70 border border-border text-textPrimary">
+                            Updated Confidence: {Math.round(rh.updated_confidence * 100)}%
+                          </span>
+                        )}
+                      </div>
+
+                      <div>
+                        <h4 className="text-lg font-bold text-white mb-1">{rh.refined_title}</h4>
+                        <p className="text-textPrimary text-sm leading-relaxed bg-background/60 p-4 rounded-lg border border-border">
+                          {rh.refined_statement}
+                        </p>
+                      </div>
+
+                      <div>
+                        <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
+                          Refinement Rationale
+                        </span>
+                        <p className="text-xs md:text-sm text-textSecondary leading-relaxed">{rh.refinement_rationale}</p>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {rh.critic_feedback_addressed?.length > 0 && (
+                          <div className="bg-background/40 p-3.5 rounded-lg border border-border/60">
+                            <span className="text-xs font-bold text-teal-300 uppercase tracking-wider block mb-1.5">
+                              Critic Feedback Addressed
+                            </span>
+                            <ul className="space-y-1.5">
+                              {rh.critic_feedback_addressed.map((fb, i) => (
+                                <li key={i} className="flex items-start gap-2 text-xs text-textPrimary">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-teal-400 shrink-0 mt-0.5" />
+                                  <span>{fb}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {rh.evidence_integration?.length > 0 && (
+                          <div className="bg-background/40 p-3.5 rounded-lg border border-border/60">
+                            <span className="text-xs font-bold text-cyan-300 uppercase tracking-wider block mb-1.5">
+                              Evidence Integrated
+                            </span>
+                            <ul className="space-y-1.5">
+                              {rh.evidence_integration.map((ev, i) => (
+                                <li key={i} className="flex items-start gap-2 text-xs text-textPrimary">
+                                  <BookOpen className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" />
+                                  <span>{ev}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Detailed Research Plan (Stage 7 Output Card) */}
+          {plannerResults.research_plan && (
+            <div className="card bg-surface/70 border border-cyan-500/40 space-y-6 relative overflow-hidden">
+              <div className="absolute top-0 left-0 w-1.5 h-full bg-gradient-to-b from-cyan-400 via-teal-500 to-emerald-500" />
+              <div className="ml-2 space-y-6">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider block mb-1">
+                      Compiled Research Plan
+                    </span>
+                    <h3 className="text-2xl font-bold text-white">{plannerResults.research_plan.plan_title}</h3>
+                  </div>
+                  {plannerResults.research_plan.timeline_summary && (
+                    <span className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5" />
+                      {plannerResults.research_plan.timeline_summary}
+                    </span>
+                  )}
+                </div>
+
+                {/* Objective & Primary Hypothesis */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="bg-background/50 p-4 rounded-lg border border-border">
+                    <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
+                      Objective
+                    </span>
+                    <p className="text-sm text-textPrimary leading-relaxed">{plannerResults.research_plan.objective}</p>
+                  </div>
+                  <div className="bg-background/50 p-4 rounded-lg border border-border">
+                    <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
+                      Primary Hypothesis
+                    </span>
+                    <p className="text-sm text-textPrimary leading-relaxed">{plannerResults.research_plan.primary_hypothesis}</p>
+                  </div>
+                </div>
+
+                {/* Methodology Phases */}
+                {plannerResults.research_plan.methodology_phases?.length > 0 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center gap-2">
+                      <Layers className="w-5 h-5 text-cyan-400" />
+                      <h4 className="text-lg font-bold text-white">Methodology &amp; Experimental Phases</h4>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {plannerResults.research_plan.methodology_phases.map((phase, i) => (
+                        <div key={phase.phase_id || i} className="bg-background/60 p-4 rounded-xl border border-border space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                                {phase.phase_id}
+                              </span>
+                              <h5 className="font-bold text-sm text-white">{phase.phase_name}</h5>
+                            </div>
+                            <span className="text-xs text-textSecondary font-medium">{phase.timeline}</span>
+                          </div>
+
+                          {phase.methods?.length > 0 && (
+                            <div>
+                              <span className="text-[11px] font-bold text-textSecondary uppercase tracking-wider block mb-1">Methods</span>
+                              <ul className="list-disc list-inside space-y-1 text-xs text-textPrimary">
+                                {phase.methods.map((m, idx) => <li key={idx}>{m}</li>)}
+                              </ul>
+                            </div>
+                          )}
+
+                          {phase.assays_or_tools?.length > 0 && (
+                            <div>
+                              <span className="text-[11px] font-bold text-textSecondary uppercase tracking-wider block mb-1">Tools &amp; Assays</span>
+                              <div className="flex flex-wrap gap-1.5">
+                                {phase.assays_or_tools.map((tool, idx) => (
+                                  <span key={idx} className="text-[11px] px-2 py-0.5 rounded bg-surface border border-border text-cyan-300">
+                                    {tool}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {phase.deliverables?.length > 0 && (
+                            <div>
+                              <span className="text-[11px] font-bold text-textSecondary uppercase tracking-wider block mb-1">Deliverables</span>
+                              <ul className="list-disc list-inside space-y-1 text-xs text-textSecondary">
+                                {phase.deliverables.map((d, idx) => <li key={idx}>{d}</li>)}
+                              </ul>
+                            </div>
+                          )}
+
+                          {phase.success_criteria && (
+                            <div className="bg-emerald-500/10 px-3 py-2 rounded border border-emerald-500/30 text-xs text-emerald-300">
+                              <span className="font-bold">Success Criterion: </span>{phase.success_criteria}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Resources & Expected Results */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {plannerResults.research_plan.required_resources?.length > 0 && (
+                    <div className="bg-background/50 p-4 rounded-lg border border-border">
+                      <span className="text-xs font-bold text-cyan-400 uppercase tracking-wider block mb-2">
+                        Required Resources
+                      </span>
+                      <ul className="list-disc list-inside space-y-1 text-xs text-textPrimary">
+                        {plannerResults.research_plan.required_resources.map((res, i) => (
+                          <li key={i}>{res}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {plannerResults.research_plan.expected_results?.length > 0 && (
+                    <div className="bg-background/50 p-4 rounded-lg border border-border">
+                      <span className="text-xs font-bold text-emerald-400 uppercase tracking-wider block mb-2">
+                        Expected Results
+                      </span>
+                      <ul className="list-disc list-inside space-y-1 text-xs text-textPrimary">
+                        {plannerResults.research_plan.expected_results.map((exp, i) => (
+                          <li key={i}>{exp}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </div>
+
+                {/* Interpretation & Next Steps */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {plannerResults.research_plan.interpretation_guide && (
+                    <div className="bg-background/50 p-4 rounded-lg border border-border">
+                      <span className="text-xs font-bold text-amber-300 uppercase tracking-wider block mb-1.5">
+                        Interpretation &amp; Go/No-Go Criteria
+                      </span>
+                      <p className="text-xs text-textPrimary leading-relaxed">
+                        {plannerResults.research_plan.interpretation_guide}
+                      </p>
+                    </div>
+                  )}
+
+                  {plannerResults.research_plan.next_steps?.length > 0 && (
+                    <div className="bg-teal-500/5 p-4 rounded-lg border border-teal-500/25">
+                      <span className="text-xs font-bold text-teal-300 uppercase tracking-wider flex items-center gap-1.5 mb-2">
+                        <ArrowRightCircle className="w-3.5 h-3.5" />
+                        Immediate Next Steps
+                      </span>
+                      <ol className="list-decimal list-inside space-y-1 text-xs text-textPrimary">
+                        {plannerResults.research_plan.next_steps.map((step, i) => (
+                          <li key={i}>{step}</li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
+                </div>
+
+                {/* Risk Mitigations */}
+                {plannerResults.research_plan.risk_mitigations?.length > 0 && (
+                  <div className="bg-background/40 p-4 rounded-lg border border-border/70">
+                    <span className="text-xs font-bold text-rose-300 uppercase tracking-wider block mb-1.5">
+                      Contingency &amp; Risk Mitigations
+                    </span>
+                    <ul className="list-disc list-inside space-y-1 text-xs text-textSecondary">
+                      {plannerResults.research_plan.risk_mitigations.map((rm, i) => (
+                        <li key={i}>{rm}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </div>
       )}

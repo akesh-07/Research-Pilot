@@ -145,7 +145,7 @@ Return valid JSON only:
   "keywords": "example keyword string"
 }}"""
         try:
-            res = local_llm_service.generate_json_response(prompt)
+            res = local_llm_service.generate_json_response(prompt, enable_thinking=False)
             keywords = res.get("keywords", "").strip()
             if keywords:
                 return keywords
@@ -226,7 +226,7 @@ Return valid JSON only:
         )
 
         try:
-            raw = local_llm_service.generate_json_response(prompt)
+            raw = local_llm_service.generate_json_response(prompt, enable_thinking=False)
             results = self._parse_batch_response(raw, n)
             if len(results) != n:
                 raise ValueError(f"Expected {n} results, got {len(results)}")
@@ -258,7 +258,7 @@ Return valid JSON only:
                     research_question=request.research_question,
                     paper_content=content,
                 )
-                r = local_llm_service.generate_json_response(prompt)
+                r = local_llm_service.generate_json_response(prompt, enable_thinking=False)
                 summaries.append(PaperSummary(
                     filename=fm.filename, title=fm.filename,
                     source_type="uploaded", source="uploaded",
@@ -304,7 +304,7 @@ Return valid JSON only:
         )
 
         try:
-            raw = local_llm_service.generate_json_response(prompt)
+            raw = local_llm_service.generate_json_response(prompt, enable_thinking=False)
             results = self._parse_batch_response(raw, n)
             if len(results) != n:
                 raise ValueError(f"Expected {n} results, got {len(results)}")
@@ -348,7 +348,7 @@ Return valid JSON only:
                     paper_title=paper["title"],
                     abstract=paper["abstract"],
                 )
-                r = local_llm_service.generate_json_response(prompt)
+                r = local_llm_service.generate_json_response(prompt, enable_thinking=False)
                 summaries.append(PaperSummary(
                     filename=paper["title"], title=paper["title"],
                     source_type="web_discovered", source=paper.get("source", "web"),
@@ -456,7 +456,7 @@ Return valid JSON only:
                     selected_sources=", ".join([s.upper() for s in selected_sources]),
                     paper_list=paper_descriptions,
                 )
-                synth_res = local_llm_service.generate_json_response(synth_prompt)
+                synth_res = local_llm_service.generate_json_response(synth_prompt, enable_thinking=False)
                 synthesis_text = synth_res.get("synthesis", "")
             except Exception as e:
                 logger.warning(f"Synthesis generation failed: {e}")
