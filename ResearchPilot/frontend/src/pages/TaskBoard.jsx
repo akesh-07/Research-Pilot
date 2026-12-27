@@ -1,5 +1,5 @@
 import { useLocation, Link } from 'react-router-dom';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { 
   ArrowLeft, 
   ListChecks, 
@@ -30,14 +30,27 @@ import {
   Download,
   Layers,
   ArrowRightCircle,
-  Zap
+  Zap,
+  Timer
 } from 'lucide-react';
 import api from '../services/api';
+
+function formatDuration(ms) {
+  if (ms === null || ms === undefined || Number.isNaN(ms)) return null;
+  const totalSeconds = Math.max(0, ms / 1000);
+  if (totalSeconds < 60) {
+    return `${totalSeconds.toFixed(1)}s`;
+  }
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = (totalSeconds % 60).toFixed(1);
+  return `${minutes}m ${seconds}s`;
+}
 
 export default function TaskBoard() {
   const location = useLocation();
   const initialWorkflow = location.state?.workflow;
   const researchContext = location.state?.researchContext;
+  const supervisorDurationMs = location.state?.supervisorDurationMs ?? null;
   
   const [tasks, setTasks] = useState(() => {
     if (!initialWorkflow?.agent_tasks) return [];
@@ -45,15 +58,28 @@ export default function TaskBoard() {
       ...t,
       id: `task-${idx}`,
       status: 'pending', // 'pending', 'in-progress', 'completed'
-      step: idx + 1
+      step: idx + 1,
+      startedAt: null,
+      durationMs: null
     }));
   });
   const [isExecuting, setIsExecuting] = useState(false);
   const [fastMode, setFastMode] = useState(true);
+  const [pipelineStartedAt, setPipelineStartedAt] = useState(null);
+  const [pipelineDurationMs, setPipelineDurationMs] = useState(null);
+  const [nowMs, setNowMs] = useState(() => performance.now());
   const [literatureResults, setLiteratureResults] = useState(null);
   const [hypothesisResults, setHypothesisResults] = useState(null);
   const [criticResults, setCriticResults] = useState(null);
   const [plannerResults, setPlannerResults] = useState(null);
+
+  useEffect(() => {
+    if (!isExecuting) return;
+    const interval = setInterval(() => {
+      setNowMs(performance.now());
+    }, 200);
+    return () => clearInterval(interval);
+  }, [isExecuting]);
 
   if (!initialWorkflow) {
     return (
@@ -66,6 +92,10 @@ export default function TaskBoard() {
   }
 
   const startResearch = async () => {
+    const pipelineStart = performance.now();
+    setPipelineStartedAt(pipelineStart);
+    setPipelineDurationMs(null);
+    setNowMs(pipelineStart);
     setIsExecuting(true);
     
     // Find literature task
@@ -74,21 +104,21 @@ export default function TaskBoard() {
     let litSucceeded = litTaskIndex === -1 || tasks[litTaskIndex]?.status === 'completed';
 
     if (litTaskIndex !== -1 && tasks[litTaskIndex]?.status !== 'completed') {
-      // Mark as in-progress
-      setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'in-progress' } : t));
+      const litStart = performance.now();
+      setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'in-progress', startedAt: litStart, durationMs: null } : t));
       
       try {
         const response = await api.post('/literature/summarize', researchContext);
         litData = response.data;
         setLiteratureResults(litData);
         litSucceeded = true;
+        const litDuration = performance.now() - litStart;
         
-        // Mark as completed
-        setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'completed' } : t));
+        setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'completed', durationMs: litDuration } : t));
       } catch (error) {
         console.error("Literature Agent failed:", error);
         alert("Failed to execute Literature Agent.");
-        setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'pending' } : t));
+        setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'pending', startedAt: null } : t));
       }
     }
 
@@ -102,7 +132,8 @@ export default function TaskBoard() {
     ];
 
     if (litSucceeded && hypTaskIndex !== -1 && tasks[hypTaskIndex]?.status !== 'completed') {
-      setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'in-progress' } : t));
+      const hypStart = performance.now();
+      setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'in-progress', startedAt: hypStart, durationMs: null } : t));
 
       try {
         const hypPayload = {
@@ -119,11 +150,12 @@ export default function TaskBoard() {
         hypData = hypResponse.data;
         setHypothesisResults(hypData);
         hypSucceeded = true;
-        setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'completed' } : t));
+        const hypDuration = performance.now() - hypStart;
+        setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'completed', durationMs: hypDuration } : t));
       } catch (error) {
         console.error("Hypothesis Generator Agent failed:", error);
         alert("Failed to execute Hypothesis Generator Agent.");
-        setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'pending' } : t));
+        setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'pending', startedAt: null } : t));
       }
     }
 
@@ -133,7 +165,8 @@ export default function TaskBoard() {
     let criticSucceeded = criticTaskIndex === -1 || tasks[criticTaskIndex]?.status === 'completed';
 
     if (hypSucceeded && criticTaskIndex !== -1 && tasks[criticTaskIndex]?.status !== 'completed') {
-      setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'in-progress' } : t));
+      const criticStart = performance.now();
+      setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'in-progress', startedAt: criticStart, durationMs: null } : t));
 
       try {
         const criticPayload = {
@@ -151,11 +184,12 @@ export default function TaskBoard() {
         criticData = criticResponse.data;
         setCriticResults(criticData);
         criticSucceeded = true;
-        setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'completed' } : t));
+        const criticDuration = performance.now() - criticStart;
+        setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'completed', durationMs: criticDuration } : t));
       } catch (error) {
         console.error("Critic & Evidence Agent failed:", error);
         alert("Failed to execute Critic & Evidence Agent.");
-        setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'pending' } : t));
+        setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'pending', startedAt: null } : t));
       }
     }
 
@@ -168,7 +202,8 @@ export default function TaskBoard() {
     );
 
     if (criticSucceeded && plannerTaskIndex !== -1 && tasks[plannerTaskIndex]?.status !== 'completed') {
-      setTasks(prev => prev.map((t, i) => i === plannerTaskIndex ? { ...t, status: 'in-progress' } : t));
+      const plannerStart = performance.now();
+      setTasks(prev => prev.map((t, i) => i === plannerTaskIndex ? { ...t, status: 'in-progress', startedAt: plannerStart, durationMs: null } : t));
 
       try {
         const plannerPayload = {
@@ -185,21 +220,26 @@ export default function TaskBoard() {
           fast_mode: fastMode
         };
         const plannerResponse = await api.post('/planner/refine-and-plan', plannerPayload);
+        const plannerDuration = performance.now() - plannerStart;
         setPlannerResults(plannerResponse.data);
 
         setTasks(prev => prev.map((t, i) => {
-          if (i === plannerTaskIndex || (compileTaskIndex !== -1 && i === compileTaskIndex)) {
-            return { ...t, status: 'completed' };
+          if (i === plannerTaskIndex) {
+            return { ...t, status: 'completed', durationMs: plannerDuration };
+          }
+          if (compileTaskIndex !== -1 && i === compileTaskIndex) {
+            return { ...t, status: 'completed', durationMs: 0 };
           }
           return t;
         }));
       } catch (error) {
         console.error("Refinement & Research Planner Agent failed:", error);
         alert("Failed to execute Refinement & Research Planner Agent.");
-        setTasks(prev => prev.map((t, i) => i === plannerTaskIndex ? { ...t, status: 'pending' } : t));
+        setTasks(prev => prev.map((t, i) => i === plannerTaskIndex ? { ...t, status: 'pending', startedAt: null } : t));
       }
     }
     
+    setPipelineDurationMs(performance.now() - pipelineStart);
     setIsExecuting(false);
   };
 
@@ -271,9 +311,17 @@ export default function TaskBoard() {
   const synthesis = literatureResults?.synthesis || "";
   const hasResults = uploadedPapers.length > 0 || discoveredPapers.length > 0 || !!synthesis;
 
+  const activePipelineMs = isExecuting && pipelineStartedAt !== null
+    ? nowMs - pipelineStartedAt
+    : pipelineDurationMs;
+  const totalEndToEndMs =
+    activePipelineMs !== null
+      ? activePipelineMs + (supervisorDurationMs || 0)
+      : supervisorDurationMs;
+
   return (
     <div className="max-w-[1200px] mx-auto w-full">
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
         <div className="flex items-center gap-4">
           <Link to="/" className="p-2 hover:bg-surface rounded-lg transition-colors border border-transparent hover:border-border">
             <ArrowLeft className="w-5 h-5" />
@@ -319,35 +367,119 @@ export default function TaskBoard() {
         </div>
       </div>
 
-      {/* Task Pipeline List */}
-      <div className="grid grid-cols-1 gap-4 mb-12">
-        {tasks.map((taskItem) => (
-          <div 
-            key={taskItem.id} 
-            className={`card flex items-start gap-4 transition-all duration-300 border-2 ${
-              taskItem.status === 'in-progress' ? 'border-blue-500 shadow-lg shadow-blue-500/10' : 
-              taskItem.status === 'completed' ? 'border-green-500/30' : 'border-border'
-            }`}
-          >
-            <div className="mt-1">
-              {taskItem.status === 'completed' && <CheckCircle2 className="w-6 h-6 text-green-400" />}
-              {taskItem.status === 'in-progress' && <Loader2 className="w-6 h-6 text-blue-400 animate-spin" />}
-              {taskItem.status === 'pending' && <Clock className="w-6 h-6 text-textSecondary" />}
+      {/* Overall & Per-Stage Execution Timing Bar */}
+      {(supervisorDurationMs !== null || activePipelineMs !== null) && (
+        <div className="card bg-surface/70 border border-border/90 mb-8 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-white">
+              <Timer className={`w-4 h-4 ${isExecuting ? 'text-blue-400 animate-pulse' : 'text-emerald-400'}`} />
+              <span>Execution Timings</span>
             </div>
-            
-            <div className="flex-1">
-              <div className="flex justify-between items-start mb-2">
-                <span className="text-sm font-bold px-3 py-1 rounded-md bg-primary/20 text-primary">
-                  {taskItem.agent}
+
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              {supervisorDurationMs !== null && (
+                <span className="px-2.5 py-1 rounded-md bg-background/70 border border-border text-textSecondary">
+                  Supervisor: <strong className="text-white font-mono">{formatDuration(supervisorDurationMs)}</strong>
                 </span>
-                <span className="text-xs font-bold text-textSecondary">
-                  Step {taskItem.step}
+              )}
+              {activePipelineMs !== null && (
+                <span className={`px-2.5 py-1 rounded-md border font-medium ${
+                  isExecuting
+                    ? 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                    : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                }`}>
+                  Pipeline Execution: <strong className="font-mono">{formatDuration(activePipelineMs)}</strong>
                 </span>
-              </div>
-              <p className="text-textSecondary">{taskItem.task}</p>
+              )}
+              {totalEndToEndMs !== null && activePipelineMs !== null && (
+                <span className="px-2.5 py-1 rounded-md bg-primary/15 border border-primary/40 text-primary font-semibold">
+                  Full End-to-End: <strong className="font-mono">{formatDuration(totalEndToEndMs)}</strong>
+                </span>
+              )}
             </div>
           </div>
-        ))}
+
+          {tasks.some(t => t.durationMs !== null || t.status === 'in-progress') && (
+            <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-border/60 text-xs">
+              {tasks.map(t => {
+                const stageMs =
+                  t.status === 'in-progress' && t.startedAt !== null
+                    ? nowMs - t.startedAt
+                    : t.durationMs;
+                if (stageMs === null) return null;
+                return (
+                  <span
+                    key={t.id}
+                    className={`px-2.5 py-1 rounded border font-mono ${
+                      t.status === 'in-progress'
+                        ? 'bg-blue-500/10 border-blue-500/30 text-blue-300'
+                        : 'bg-background/50 border-border/70 text-textSecondary'
+                    }`}
+                  >
+                    {t.agent}:{' '}
+                    <span className="text-white font-semibold">
+                      {t.agent === 'Research Plan Compilation' && stageMs === 0
+                        ? 'Included'
+                        : formatDuration(stageMs)}
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Task Pipeline List */}
+      <div className="grid grid-cols-1 gap-4 mb-12">
+        {tasks.map((taskItem) => {
+          const cardMs =
+            taskItem.status === 'in-progress' && taskItem.startedAt !== null
+              ? nowMs - taskItem.startedAt
+              : taskItem.durationMs;
+
+          return (
+            <div 
+              key={taskItem.id} 
+              className={`card flex items-start gap-4 transition-all duration-300 border-2 ${
+                taskItem.status === 'in-progress' ? 'border-blue-500 shadow-lg shadow-blue-500/10' : 
+                taskItem.status === 'completed' ? 'border-green-500/30' : 'border-border'
+              }`}
+            >
+              <div className="mt-1">
+                {taskItem.status === 'completed' && <CheckCircle2 className="w-6 h-6 text-green-400" />}
+                {taskItem.status === 'in-progress' && <Loader2 className="w-6 h-6 text-blue-400 animate-spin" />}
+                {taskItem.status === 'pending' && <Clock className="w-6 h-6 text-textSecondary" />}
+              </div>
+              
+              <div className="flex-1">
+                <div className="flex flex-wrap justify-between items-start gap-2 mb-2">
+                  <span className="text-sm font-bold px-3 py-1 rounded-md bg-primary/20 text-primary">
+                    {taskItem.agent}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {cardMs !== null && (
+                      <span className={`inline-flex items-center gap-1 text-xs font-mono px-2.5 py-0.5 rounded border ${
+                        taskItem.status === 'in-progress'
+                          ? 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                          : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                      }`}>
+                        <Timer className="w-3 h-3" />
+                        {taskItem.agent === 'Research Plan Compilation' && cardMs === 0
+                          ? 'Compiled with Planner'
+                          : formatDuration(cardMs)}
+                      </span>
+                    )}
+                    <span className="text-xs font-bold text-textSecondary">
+                      Step {taskItem.step}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-textSecondary">{taskItem.task}</p>
+              </div>
+            </div>
+          );
+        })}
       </div>
 
       {/* Literature Agent Results Section */}

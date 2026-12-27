@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom';
 import { UploadCloud, Loader2, Globe, Check, BookOpen } from 'lucide-react';
 import api from '../services/api';
 
+const nowMs = () => Date.now();
+
 const ACADEMIC_SOURCES = [
   {
     id: 'arxiv',
@@ -72,6 +74,7 @@ export default function ResearchInput() {
     }
 
     setLoading(true);
+    const submitStart = nowMs();
     try {
       // Step 1: Submit Research Parameters and Upload Files
       const formData = new FormData();
@@ -98,9 +101,16 @@ export default function ResearchInput() {
       };
 
       const supervisorRes = await api.post('/supervisor/tasks', supervisorPayload);
+      const supervisorDurationMs = nowMs() - submitStart;
       
       // Step 3: Navigate to Task Board with state
-      navigate('/tasks', { state: { workflow: supervisorRes.data, researchContext: supervisorPayload } });
+      navigate('/tasks', {
+        state: {
+          workflow: supervisorRes.data,
+          researchContext: supervisorPayload,
+          supervisorDurationMs
+        }
+      });
     } catch (error) {
       console.error("Error submitting research:", error);
       alert("Failed to submit research or generate plan. Check console for details.");
