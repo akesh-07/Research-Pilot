@@ -52,8 +52,8 @@ For EACH paper produce a focused analysis object.
 INSTRUCTIONS (apply to every paper independently):
 1. Examine the abstract ONLY for information that directly addresses "{research_question}".
 2. DO NOT produce a generic summary. Filter out all irrelevant context.
-3. "summary": How this paper's findings directly address the question — molecular targets, compounds, MoA, therapeutic insights.
-4. "important_points": Exactly 3 bullet points — key findings, assay data, or methodologies relevant to the question.
+3. "summary": How this paper's findings directly address the question (or 1 concise sentence explaining why it is unrelated if off-topic — NEVER leave summary empty).
+4. "important_points": Exactly 3 bullet points — key findings, assay data, or methodologies relevant to the question (or key scope notes if tangential).
 
 Papers:
 {papers_block}
@@ -132,11 +132,10 @@ Return valid JSON only:
         prompt = f"""You are an expert biomedical research assistant strictly specialized in pharmaceutical drug discovery and medicinal chemistry.
 
 CRITICAL KEYWORD EXTRACTION DIRECTIVE:
-Extract 3 to 6 essential academic keywords directly derived from the user's specific research question.
-The keywords MUST strictly target the exact disease, biological target, chemical class, or therapeutic mechanism requested by the user.
-- DO NOT add external or unrequested diseases or drugs.
-- Prioritize high-specificity terms (e.g., target protein names, specific mutations, disease nomenclature, mechanism of action, or screening method) present in or directly implied by the question.
-- Do not use boolean operators, quotes, or punctuation.
+Extract 3 to 5 concise, high-precision academic search keywords directly derived from the user's specific research question.
+The keywords MUST strictly target the exact disease, biological target, or therapeutic mechanism requested by the user.
+- Prioritize core domain terms (e.g., "BACE1 Alzheimer inhibitor" or "KRAS G12D pancreatic cancer").
+- Avoid filler words like "design", "novel", "off-target", "toxicity", possessives ('s), boolean operators, or punctuation.
 
 User's Specific Research Question: {research_question}
 
@@ -239,8 +238,8 @@ Return valid JSON only:
                     title=fm.filename,
                     source_type="uploaded",
                     source="uploaded",
-                    summary=r.get("summary", "No summary generated."),
-                    important_points=r.get("important_points", []),
+                    summary=(r.get("summary") or "").strip() or "No summary generated.",
+                    important_points=r.get("important_points") or ["See uploaded document for full details."],
                 ))
             logger.info(f"Batch uploaded: processed {n} document(s) in 1 LLM call.")
             return summaries
@@ -262,8 +261,8 @@ Return valid JSON only:
                 summaries.append(PaperSummary(
                     filename=fm.filename, title=fm.filename,
                     source_type="uploaded", source="uploaded",
-                    summary=r.get("summary", "No summary generated."),
-                    important_points=r.get("important_points", []),
+                    summary=(r.get("summary") or "").strip() or "No summary generated.",
+                    important_points=r.get("important_points") or ["See uploaded document for full details."],
                 ))
             except Exception as e:
                 logger.error(f"Fallback individual upload failed for {fm.filename}: {e}")
@@ -313,6 +312,12 @@ Return valid JSON only:
             for i, paper in enumerate(raw_papers):
                 source_name = paper.get("source", "web").upper()
                 r = results[i] if i < len(results) else {}
+                summary_text = (r.get("summary") or "").strip() or (paper["abstract"][:400] + "...")
+                points = r.get("important_points") or [
+                    f"Source: {source_name}",
+                    f"Category: {paper.get('primary_category', 'Scientific Literature')}",
+                    f"Year: {paper.get('year', 'Recent')}",
+                ]
                 summaries.append(PaperSummary(
                     filename=paper["title"],
                     title=paper["title"],
@@ -322,12 +327,8 @@ Return valid JSON only:
                     pdf_url=paper.get("pdf_url"),
                     authors=paper.get("authors", []),
                     year=paper.get("year"),
-                    summary=r.get("summary", paper["abstract"][:400] + "..."),
-                    important_points=r.get("important_points", [
-                        f"Source: {source_name}",
-                        f"Category: {paper.get('primary_category', 'Scientific Literature')}",
-                        f"Year: {paper.get('year', 'Recent')}",
-                    ]),
+                    summary=summary_text,
+                    important_points=points,
                 ))
             logger.info(f"Batch web: processed {n} paper(s) in 1 LLM call.")
             return summaries
@@ -349,17 +350,19 @@ Return valid JSON only:
                     abstract=paper["abstract"],
                 )
                 r = local_llm_service.generate_json_response(prompt, enable_thinking=False)
+                summary_text = (r.get("summary") or "").strip() or (paper["abstract"][:400] + "...")
+                points = r.get("important_points") or [
+                    f"Source: {source_name}",
+                    f"Category: {paper.get('primary_category', 'Scientific Literature')}",
+                    f"Year: {paper.get('year', 'Recent')}",
+                ]
                 summaries.append(PaperSummary(
                     filename=paper["title"], title=paper["title"],
                     source_type="web_discovered", source=paper.get("source", "web"),
                     url=paper.get("url"), pdf_url=paper.get("pdf_url"),
                     authors=paper.get("authors", []), year=paper.get("year"),
-                    summary=r.get("summary", paper["abstract"][:400] + "..."),
-                    important_points=r.get("important_points", [
-                        f"Source: {source_name}",
-                        f"Category: {paper.get('primary_category', 'Scientific Literature')}",
-                        f"Year: {paper.get('year', 'Recent')}",
-                    ]),
+                    summary=summary_text,
+                    important_points=points,
                 ))
             except Exception as e:
                 logger.warning(f"Fallback per-paper failed for '{paper['title']}': {e}. Using abstract.")

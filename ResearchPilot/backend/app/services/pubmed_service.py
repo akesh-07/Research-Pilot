@@ -11,35 +11,46 @@ class PubMedService:
             "User-Agent": "ResearchPilot/1.0 (academic-assistant)"
         }
 
-    def clean_query(self, raw_query: str) -> str:
-        cleaned = re.sub(r'[\?\!\:\;\,\"\']', ' ', raw_query)
-        words = cleaned.split()
-        return "+".join(words[:8]) if words else raw_query
+    def clean_query(self, raw_query: str, max_terms: int = 5) -> str:
+        # Remove possessives ('s) and punctuation, split hyphens into spaces
+        cleaned = re.sub(r"['’]s\b", "", raw_query)
+        cleaned = re.sub(r'[\?\!\:\;\,\"\'\-\(\)]', ' ', cleaned)
+        stopwords = {"of", "the", "and", "for", "with", "in", "on", "to", "a", "an", "design", "novel", "small", "molecule", "molecules", "off", "target"}
+        words = [w for w in cleaned.split() if len(w) > 1 and w.lower() not in stopwords]
+        selected = words[:max_terms] if words else cleaned.split()[:max_terms]
+        return " ".join(selected) if selected else raw_query
+
+    def _esearch(self, term: str, max_results: int) -> List[str]:
+        esearch_url = f"{self.base_url}/esearch.fcgi"
+        params = {
+            "db": "pubmed",
+            "term": term,
+            "retmode": "json",
+            "retmax": max_results,
+            "sort": "relevance"
+        }
+        res = requests.get(esearch_url, params=params, headers=self.headers, timeout=8)
+        if res.status_code != 200:
+            logger.warning(f"PubMed search returned status {res.status_code}")
+            return []
+        data = res.json()
+        return data.get("esearchresult", {}).get("idlist", [])
 
     def search_papers(self, query: str, max_results: int = 3) -> List[Dict]:
         """
         Search PubMed via NCBI E-Utilities (no API key required) and return papers.
         """
-        cleaned = self.clean_query(query)
+        cleaned = self.clean_query(query, max_terms=5)
         logger.info(f"Searching PubMed for: '{cleaned}' (max_results={max_results})")
         
         try:
-            # 1. Search for PMIDs
-            esearch_url = f"{self.base_url}/esearch.fcgi"
-            params = {
-                "db": "pubmed",
-                "term": cleaned,
-                "retmode": "json",
-                "retmax": max_results,
-                "sort": "relevance"
-            }
-            res = requests.get(esearch_url, params=params, headers=self.headers, timeout=8)
-            if res.status_code != 200:
-                logger.warning(f"PubMed search returned status {res.status_code}")
-                return []
-
-            data = res.json()
-            id_list = data.get("esearchresult", {}).get("idlist", [])
+            # 1. Search for PMIDs (retry with narrower 3-term core query if 0 results)
+            id_list = self._esearch(cleaned, max_results)
+            if not id_list:
+                narrower = self.clean_query(query, max_terms=3)
+                if narrower and narrower != cleaned:
+                    logger.info(f"PubMed returned 0 PMIDs; retrying with core query: '{narrower}'")
+                    id_list = self._esearch(narrower, max_results)
             if not id_list:
                 logger.info("PubMed returned 0 PMIDs.")
                 return []

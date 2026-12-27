@@ -35,6 +35,29 @@ import {
 } from 'lucide-react';
 import api from '../services/api';
 
+const STORAGE_KEY = 'researchpilot_taskboard_v1';
+const getNowMs = () => Date.now();
+
+function loadStoredSession(incomingWorkflow, incomingContext) {
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed?.workflow) return null;
+    // If navigated with a different incoming mission, ignore stale storage
+    if (
+      incomingWorkflow &&
+      (parsed.workflow.workflow_name !== incomingWorkflow.workflow_name ||
+        parsed.researchContext?.research_question !== incomingContext?.research_question)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 function formatDuration(ms) {
   if (ms === null || ms === undefined || Number.isNaN(ms)) return null;
   const totalSeconds = Math.max(0, ms / 1000);
@@ -46,13 +69,32 @@ function formatDuration(ms) {
   return `${minutes}m ${seconds}s`;
 }
 
+function getTabForAgent(agentName = '') {
+  if (agentName.includes('Literature')) return 'literature';
+  if (agentName.includes('Hypothesis')) return 'hypothesis';
+  if (agentName.includes('Critic')) return 'critic';
+  if (agentName.includes('Refinement') || agentName.includes('Planner') || agentName.includes('Compilation')) {
+    return 'planner';
+  }
+  return 'pipeline';
+}
+
 export default function TaskBoard() {
   const location = useLocation();
-  const initialWorkflow = location.state?.workflow;
-  const researchContext = location.state?.researchContext;
-  const supervisorDurationMs = location.state?.supervisorDurationMs ?? null;
-  
+  const navWorkflow = location.state?.workflow;
+  const navContext = location.state?.researchContext;
+  const navSupervisorDurationMs = location.state?.supervisorDurationMs ?? null;
+
+  const [storedSession] = useState(() => loadStoredSession(navWorkflow, navContext));
+  const initialWorkflow = navWorkflow || storedSession?.workflow || null;
+  const researchContext = navContext || storedSession?.researchContext || null;
+  const supervisorDurationMs = navSupervisorDurationMs ?? storedSession?.supervisorDurationMs ?? null;
+
+  const [activeTab, setActiveTab] = useState(() => storedSession?.activeTab || 'pipeline');
   const [tasks, setTasks] = useState(() => {
+    if (storedSession?.tasks?.length) {
+      return storedSession.tasks;
+    }
     if (!initialWorkflow?.agent_tasks) return [];
     return initialWorkflow.agent_tasks.map((t, idx) => ({
       ...t,
@@ -64,22 +106,61 @@ export default function TaskBoard() {
     }));
   });
   const [isExecuting, setIsExecuting] = useState(false);
-  const [fastMode, setFastMode] = useState(true);
+  const [fastMode, setFastMode] = useState(() => storedSession?.fastMode ?? true);
   const [pipelineStartedAt, setPipelineStartedAt] = useState(null);
-  const [pipelineDurationMs, setPipelineDurationMs] = useState(null);
-  const [nowMs, setNowMs] = useState(() => performance.now());
-  const [literatureResults, setLiteratureResults] = useState(null);
-  const [hypothesisResults, setHypothesisResults] = useState(null);
-  const [criticResults, setCriticResults] = useState(null);
-  const [plannerResults, setPlannerResults] = useState(null);
+  const [pipelineDurationMs, setPipelineDurationMs] = useState(() => storedSession?.pipelineDurationMs ?? null);
+  const [nowMs, setNowMs] = useState(() => getNowMs());
+  const [literatureResults, setLiteratureResults] = useState(() => storedSession?.literatureResults ?? null);
+  const [hypothesisResults, setHypothesisResults] = useState(() => storedSession?.hypothesisResults ?? null);
+  const [criticResults, setCriticResults] = useState(() => storedSession?.criticResults ?? null);
+  const [plannerResults, setPlannerResults] = useState(() => storedSession?.plannerResults ?? null);
 
   useEffect(() => {
     if (!isExecuting) return;
     const interval = setInterval(() => {
-      setNowMs(performance.now());
+      setNowMs(getNowMs());
     }, 200);
     return () => clearInterval(interval);
   }, [isExecuting]);
+
+  useEffect(() => {
+    if (!initialWorkflow) return;
+    try {
+      const payload = {
+        workflow: initialWorkflow,
+        researchContext,
+        supervisorDurationMs,
+        activeTab,
+        tasks: tasks.map(t => ({
+          ...t,
+          // Avoid leaving stale spinners if page refreshes mid-run
+          status: !isExecuting && t.status === 'in-progress' ? 'pending' : t.status
+        })),
+        fastMode,
+        pipelineDurationMs,
+        literatureResults,
+        hypothesisResults,
+        criticResults,
+        plannerResults
+      };
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    initialWorkflow,
+    researchContext,
+    supervisorDurationMs,
+    activeTab,
+    tasks,
+    fastMode,
+    pipelineDurationMs,
+    literatureResults,
+    hypothesisResults,
+    criticResults,
+    plannerResults,
+    isExecuting
+  ]);
 
   if (!initialWorkflow) {
     return (
@@ -92,7 +173,7 @@ export default function TaskBoard() {
   }
 
   const startResearch = async () => {
-    const pipelineStart = performance.now();
+    const pipelineStart = getNowMs();
     setPipelineStartedAt(pipelineStart);
     setPipelineDurationMs(null);
     setNowMs(pipelineStart);
@@ -104,7 +185,7 @@ export default function TaskBoard() {
     let litSucceeded = litTaskIndex === -1 || tasks[litTaskIndex]?.status === 'completed';
 
     if (litTaskIndex !== -1 && tasks[litTaskIndex]?.status !== 'completed') {
-      const litStart = performance.now();
+      const litStart = getNowMs();
       setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'in-progress', startedAt: litStart, durationMs: null } : t));
       
       try {
@@ -112,7 +193,7 @@ export default function TaskBoard() {
         litData = response.data;
         setLiteratureResults(litData);
         litSucceeded = true;
-        const litDuration = performance.now() - litStart;
+        const litDuration = getNowMs() - litStart;
         
         setTasks(prev => prev.map((t, i) => i === litTaskIndex ? { ...t, status: 'completed', durationMs: litDuration } : t));
       } catch (error) {
@@ -132,7 +213,7 @@ export default function TaskBoard() {
     ];
 
     if (litSucceeded && hypTaskIndex !== -1 && tasks[hypTaskIndex]?.status !== 'completed') {
-      const hypStart = performance.now();
+      const hypStart = getNowMs();
       setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'in-progress', startedAt: hypStart, durationMs: null } : t));
 
       try {
@@ -150,7 +231,7 @@ export default function TaskBoard() {
         hypData = hypResponse.data;
         setHypothesisResults(hypData);
         hypSucceeded = true;
-        const hypDuration = performance.now() - hypStart;
+        const hypDuration = getNowMs() - hypStart;
         setTasks(prev => prev.map((t, i) => i === hypTaskIndex ? { ...t, status: 'completed', durationMs: hypDuration } : t));
       } catch (error) {
         console.error("Hypothesis Generator Agent failed:", error);
@@ -165,7 +246,7 @@ export default function TaskBoard() {
     let criticSucceeded = criticTaskIndex === -1 || tasks[criticTaskIndex]?.status === 'completed';
 
     if (hypSucceeded && criticTaskIndex !== -1 && tasks[criticTaskIndex]?.status !== 'completed') {
-      const criticStart = performance.now();
+      const criticStart = getNowMs();
       setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'in-progress', startedAt: criticStart, durationMs: null } : t));
 
       try {
@@ -184,7 +265,7 @@ export default function TaskBoard() {
         criticData = criticResponse.data;
         setCriticResults(criticData);
         criticSucceeded = true;
-        const criticDuration = performance.now() - criticStart;
+        const criticDuration = getNowMs() - criticStart;
         setTasks(prev => prev.map((t, i) => i === criticTaskIndex ? { ...t, status: 'completed', durationMs: criticDuration } : t));
       } catch (error) {
         console.error("Critic & Evidence Agent failed:", error);
@@ -202,7 +283,7 @@ export default function TaskBoard() {
     );
 
     if (criticSucceeded && plannerTaskIndex !== -1 && tasks[plannerTaskIndex]?.status !== 'completed') {
-      const plannerStart = performance.now();
+      const plannerStart = getNowMs();
       setTasks(prev => prev.map((t, i) => i === plannerTaskIndex ? { ...t, status: 'in-progress', startedAt: plannerStart, durationMs: null } : t));
 
       try {
@@ -220,7 +301,7 @@ export default function TaskBoard() {
           fast_mode: fastMode
         };
         const plannerResponse = await api.post('/planner/refine-and-plan', plannerPayload);
-        const plannerDuration = performance.now() - plannerStart;
+        const plannerDuration = getNowMs() - plannerStart;
         setPlannerResults(plannerResponse.data);
 
         setTasks(prev => prev.map((t, i) => {
@@ -239,7 +320,7 @@ export default function TaskBoard() {
       }
     }
     
-    setPipelineDurationMs(performance.now() - pipelineStart);
+    setPipelineDurationMs(getNowMs() - pipelineStart);
     setIsExecuting(false);
   };
 
@@ -319,6 +400,70 @@ export default function TaskBoard() {
       ? activePipelineMs + (supervisorDurationMs || 0)
       : supervisorDurationMs;
 
+  const litTask = tasks.find(t => t.agent.includes('Literature'));
+  const hypTask = tasks.find(t => t.agent.includes('Hypothesis'));
+  const criticTask = tasks.find(t => t.agent.includes('Critic'));
+  const plannerTask = tasks.find(t => t.agent.includes('Refinement') || t.agent.includes('Planner'));
+
+  const tabs = [
+    {
+      id: 'pipeline',
+      label: 'Pipeline Overview',
+      icon: ListChecks,
+      status: tasks.every(t => t.status === 'completed')
+        ? 'completed'
+        : isExecuting
+        ? 'in-progress'
+        : 'pending',
+      durationMs: activePipelineMs,
+      hasData: tasks.length > 0
+    },
+    {
+      id: 'literature',
+      label: '1. Literature',
+      icon: BookOpen,
+      status: litTask?.status || (literatureResults ? 'completed' : 'pending'),
+      durationMs:
+        litTask?.status === 'in-progress' && litTask?.startedAt !== null
+          ? nowMs - litTask.startedAt
+          : litTask?.durationMs ?? null,
+      hasData: !!literatureResults
+    },
+    {
+      id: 'hypothesis',
+      label: '2. Hypotheses',
+      icon: Lightbulb,
+      status: hypTask?.status || (hypothesisResults ? 'completed' : 'pending'),
+      durationMs:
+        hypTask?.status === 'in-progress' && hypTask?.startedAt !== null
+          ? nowMs - hypTask.startedAt
+          : hypTask?.durationMs ?? null,
+      hasData: !!hypothesisResults
+    },
+    {
+      id: 'critic',
+      label: '3. Critic & Evidence',
+      icon: ShieldCheck,
+      status: criticTask?.status || (criticResults ? 'completed' : 'pending'),
+      durationMs:
+        criticTask?.status === 'in-progress' && criticTask?.startedAt !== null
+          ? nowMs - criticTask.startedAt
+          : criticTask?.durationMs ?? null,
+      hasData: !!criticResults
+    },
+    {
+      id: 'planner',
+      label: '4. Refinement & Plan',
+      icon: ClipboardCheck,
+      status: plannerTask?.status || (plannerResults ? 'completed' : 'pending'),
+      durationMs:
+        plannerTask?.status === 'in-progress' && plannerTask?.startedAt !== null
+          ? nowMs - plannerTask.startedAt
+          : plannerTask?.durationMs ?? null,
+      hasData: !!plannerResults
+    }
+  ];
+
   return (
     <div className="max-w-[1200px] mx-auto w-full">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
@@ -369,7 +514,7 @@ export default function TaskBoard() {
 
       {/* Overall & Per-Stage Execution Timing Bar */}
       {(supervisorDurationMs !== null || activePipelineMs !== null) && (
-        <div className="card bg-surface/70 border border-border/90 mb-8 p-4">
+        <div className="card bg-surface/70 border border-border/90 mb-6 p-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 text-sm font-semibold text-white">
               <Timer className={`w-4 h-4 ${isExecuting ? 'text-blue-400 animate-pulse' : 'text-emerald-400'}`} />
@@ -408,9 +553,11 @@ export default function TaskBoard() {
                     : t.durationMs;
                 if (stageMs === null) return null;
                 return (
-                  <span
+                  <button
                     key={t.id}
-                    className={`px-2.5 py-1 rounded border font-mono ${
+                    type="button"
+                    onClick={() => setActiveTab(getTabForAgent(t.agent))}
+                    className={`px-2.5 py-1 rounded border font-mono transition-colors hover:border-primary/60 ${
                       t.status === 'in-progress'
                         ? 'bg-blue-500/10 border-blue-500/30 text-blue-300'
                         : 'bg-background/50 border-border/70 text-textSecondary'
@@ -422,7 +569,7 @@ export default function TaskBoard() {
                         ? 'Included'
                         : formatDuration(stageMs)}
                     </span>
-                  </span>
+                  </button>
                 );
               })}
             </div>
@@ -430,60 +577,118 @@ export default function TaskBoard() {
         </div>
       )}
 
-      {/* Task Pipeline List */}
-      <div className="grid grid-cols-1 gap-4 mb-12">
-        {tasks.map((taskItem) => {
-          const cardMs =
-            taskItem.status === 'in-progress' && taskItem.startedAt !== null
-              ? nowMs - taskItem.startedAt
-              : taskItem.durationMs;
-
+      {/* Stage Navigation Tabs */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border pb-3 mb-8">
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const isActive = activeTab === tab.id;
           return (
-            <div 
-              key={taskItem.id} 
-              className={`card flex items-start gap-4 transition-all duration-300 border-2 ${
-                taskItem.status === 'in-progress' ? 'border-blue-500 shadow-lg shadow-blue-500/10' : 
-                taskItem.status === 'completed' ? 'border-green-500/30' : 'border-border'
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold border transition-all duration-200 ${
+                isActive
+                  ? 'bg-primary/20 border-primary text-white shadow-lg shadow-primary/15'
+                  : 'bg-surface/60 border-border text-textSecondary hover:text-white hover:border-border/80'
               }`}
             >
-              <div className="mt-1">
-                {taskItem.status === 'completed' && <CheckCircle2 className="w-6 h-6 text-green-400" />}
-                {taskItem.status === 'in-progress' && <Loader2 className="w-6 h-6 text-blue-400 animate-spin" />}
-                {taskItem.status === 'pending' && <Clock className="w-6 h-6 text-textSecondary" />}
-              </div>
-              
-              <div className="flex-1">
-                <div className="flex flex-wrap justify-between items-start gap-2 mb-2">
-                  <span className="text-sm font-bold px-3 py-1 rounded-md bg-primary/20 text-primary">
-                    {taskItem.agent}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {cardMs !== null && (
-                      <span className={`inline-flex items-center gap-1 text-xs font-mono px-2.5 py-0.5 rounded border ${
-                        taskItem.status === 'in-progress'
-                          ? 'bg-blue-500/15 border-blue-500/40 text-blue-300'
-                          : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
-                      }`}>
-                        <Timer className="w-3 h-3" />
-                        {taskItem.agent === 'Research Plan Compilation' && cardMs === 0
-                          ? 'Compiled with Planner'
-                          : formatDuration(cardMs)}
-                      </span>
-                    )}
-                    <span className="text-xs font-bold text-textSecondary">
-                      Step {taskItem.step}
-                    </span>
-                  </div>
-                </div>
-                <p className="text-textSecondary">{taskItem.task}</p>
-              </div>
-            </div>
+              <Icon className={`w-4 h-4 ${isActive ? 'text-primary' : 'text-textSecondary'}`} />
+              <span>{tab.label}</span>
+              {tab.status === 'in-progress' && <Loader2 className="w-3.5 h-3.5 text-blue-400 animate-spin" />}
+              {tab.status === 'completed' && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
+              {tab.durationMs !== null && tab.durationMs !== undefined && (
+                <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-background/70 border border-border/70 text-textSecondary">
+                  {formatDuration(tab.durationMs)}
+                </span>
+              )}
+            </button>
           );
         })}
       </div>
 
-      {/* Literature Agent Results Section */}
-      {literatureResults && (
+      {/* Tab 0: Pipeline Overview */}
+      <div className={activeTab === 'pipeline' ? 'block' : 'hidden'}>
+        <div className="grid grid-cols-1 gap-4 mb-12">
+          {tasks.map((taskItem) => {
+            const cardMs =
+              taskItem.status === 'in-progress' && taskItem.startedAt !== null
+                ? nowMs - taskItem.startedAt
+                : taskItem.durationMs;
+            const targetTab = getTabForAgent(taskItem.agent);
+
+            return (
+              <div 
+                key={taskItem.id} 
+                onClick={() => targetTab !== 'pipeline' && setActiveTab(targetTab)}
+                className={`card flex items-start gap-4 transition-all duration-300 border-2 ${
+                  targetTab !== 'pipeline' ? 'cursor-pointer hover:border-primary/50' : ''
+                } ${
+                  taskItem.status === 'in-progress' ? 'border-blue-500 shadow-lg shadow-blue-500/10' : 
+                  taskItem.status === 'completed' ? 'border-green-500/30' : 'border-border'
+                }`}
+              >
+                <div className="mt-1">
+                  {taskItem.status === 'completed' && <CheckCircle2 className="w-6 h-6 text-green-400" />}
+                  {taskItem.status === 'in-progress' && <Loader2 className="w-6 h-6 text-blue-400 animate-spin" />}
+                  {taskItem.status === 'pending' && <Clock className="w-6 h-6 text-textSecondary" />}
+                </div>
+                
+                <div className="flex-1">
+                  <div className="flex flex-wrap justify-between items-start gap-2 mb-2">
+                    <span className="text-sm font-bold px-3 py-1 rounded-md bg-primary/20 text-primary">
+                      {taskItem.agent}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {cardMs !== null && (
+                        <span className={`inline-flex items-center gap-1 text-xs font-mono px-2.5 py-0.5 rounded border ${
+                          taskItem.status === 'in-progress'
+                            ? 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                            : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                        }`}>
+                          <Timer className="w-3 h-3" />
+                          {taskItem.agent === 'Research Plan Compilation' && cardMs === 0
+                            ? 'Compiled with Planner'
+                            : formatDuration(cardMs)}
+                        </span>
+                      )}
+                      {taskItem.status === 'completed' && targetTab !== 'pipeline' && (
+                        <span className="text-xs font-semibold text-primary">
+                          View Tab →
+                        </span>
+                      )}
+                      <span className="text-xs font-bold text-textSecondary">
+                        Step {taskItem.step}
+                      </span>
+                    </div>
+                  </div>
+                  <p className="text-textSecondary">{taskItem.task}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Tab 1: Literature Agent Results Section */}
+      <div className={activeTab === 'literature' ? 'block' : 'hidden'}>
+        {!literatureResults ? (
+          <div className="card bg-surface/50 border border-border text-center py-14 mb-12">
+            {litTask?.status === 'in-progress' ? (
+              <div className="flex flex-col items-center gap-3">
+                <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
+                <p className="text-white font-semibold">Running Literature Search Agent...</p>
+                <p className="text-xs text-textSecondary">Retrieving and summarizing academic papers across selected databases.</p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2">
+                <BookOpen className="w-8 h-8 text-textSecondary" />
+                <p className="text-white font-semibold">Literature Search Not Executed Yet</p>
+                <p className="text-xs text-textSecondary">Click &ldquo;Execute Drug Discovery Pipeline&rdquo; above to run this stage.</p>
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700 space-y-8">
           <div className="flex items-center justify-between border-b border-border pb-4">
             <h2 className="text-2xl font-bold flex items-center gap-3">
@@ -682,10 +887,28 @@ export default function TaskBoard() {
             </>
           )}
         </div>
-      )}
+        )}
+      </div>
 
-      {/* Hypothesis Generator Agent Results Section */}
-      {hypothesisResults && (
+      {/* Tab 2: Hypothesis Generator Agent Results Section */}
+      <div className={activeTab === 'hypothesis' ? 'block' : 'hidden'}>
+        {!hypothesisResults ? (
+          <div className="card bg-surface/50 border border-border text-center py-14 mb-12">
+            {hypTask?.status === 'in-progress' ? (
+              <div className="flex flex-col items-center gap-3">
+                <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
+                <p className="text-white font-semibold">Running Hypothesis Generator Agent...</p>
+                <p className="text-xs text-textSecondary">Identifying research gaps, cross-paper links, and diverse hypotheses.</p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2">
+                <Lightbulb className="w-8 h-8 text-textSecondary" />
+                <p className="text-white font-semibold">Hypotheses Not Generated Yet</p>
+                <p className="text-xs text-textSecondary">Runs automatically after Literature Search completes.</p>
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700 space-y-8">
           <div className="flex items-center justify-between border-b border-border pb-4">
             <h2 className="text-2xl font-bold flex items-center gap-3">
@@ -902,10 +1125,28 @@ export default function TaskBoard() {
             </div>
           )}
         </div>
-      )}
+        )}
+      </div>
 
-      {/* Critic & Evidence Agent Results Section */}
-      {criticResults && (
+      {/* Tab 3: Critic & Evidence Agent Results Section */}
+      <div className={activeTab === 'critic' ? 'block' : 'hidden'}>
+        {!criticResults ? (
+          <div className="card bg-surface/50 border border-border text-center py-14 mb-12">
+            {criticTask?.status === 'in-progress' ? (
+              <div className="flex flex-col items-center gap-3">
+                <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
+                <p className="text-white font-semibold">Running Critic &amp; Evidence Agent...</p>
+                <p className="text-xs text-textSecondary">Evaluating plausibility, supporting/contradicting evidence, novelty, assumptions, and weaknesses.</p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2">
+                <ShieldCheck className="w-8 h-8 text-textSecondary" />
+                <p className="text-white font-semibold">Critic Evaluation Not Run Yet</p>
+                <p className="text-xs text-textSecondary">Runs automatically after Hypothesis Generation completes.</p>
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700 space-y-8">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
             <h2 className="text-2xl font-bold flex items-center gap-3">
@@ -1163,10 +1404,28 @@ export default function TaskBoard() {
             </div>
           )}
         </div>
-      )}
+        )}
+      </div>
 
-      {/* Refinement & Research Planner Agent Results Section */}
-      {plannerResults && (
+      {/* Tab 4: Refinement & Research Planner Agent Results Section */}
+      <div className={activeTab === 'planner' ? 'block' : 'hidden'}>
+        {!plannerResults ? (
+          <div className="card bg-surface/50 border border-border text-center py-14 mb-12">
+            {plannerTask?.status === 'in-progress' ? (
+              <div className="flex flex-col items-center gap-3">
+                <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
+                <p className="text-white font-semibold">Running Refinement &amp; Research Planner Agent...</p>
+                <p className="text-xs text-textSecondary">Refining hypotheses with critic feedback and compiling the detailed research plan.</p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2">
+                <ClipboardCheck className="w-8 h-8 text-textSecondary" />
+                <p className="text-white font-semibold">Refined Hypotheses &amp; Research Plan Not Compiled Yet</p>
+                <p className="text-xs text-textSecondary">Runs automatically after Critic &amp; Evidence evaluation completes.</p>
+              </div>
+            )}
+          </div>
+        ) : (
         <div className="mb-12 animate-in fade-in slide-in-from-bottom-4 duration-700 space-y-8">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
             <h2 className="text-2xl font-bold flex items-center gap-3">
@@ -1473,7 +1732,8 @@ export default function TaskBoard() {
             </div>
           )}
         </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

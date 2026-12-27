@@ -103,6 +103,9 @@ export default function ResearchInput() {
       const supervisorRes = await api.post('/supervisor/tasks', supervisorPayload);
       const supervisorDurationMs = nowMs() - submitStart;
       
+      // Clear previous session cache so the new mission starts fresh
+      sessionStorage.removeItem('researchpilot_taskboard_v1');
+
       // Step 3: Navigate to Task Board with state
       navigate('/tasks', {
         state: {
