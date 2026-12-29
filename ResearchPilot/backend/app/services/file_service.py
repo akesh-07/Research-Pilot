@@ -10,6 +10,7 @@ from app.services.extraction_service import extract_content
 ALLOWED_EXTENSIONS = {".pdf", ".docx", ".txt"}
 
 def save_upload_files(files: List[UploadFile]) -> List[UploadedFileMeta]:
+    """Validate, save, and extract plain text from uploaded PDF/DOCX/TXT files."""
     uploaded_files_meta = []
     
     if not os.path.exists(settings.UPLOAD_DIR):

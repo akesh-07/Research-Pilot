@@ -25,8 +25,11 @@ class PlannerAgent:
     """
 
     MAX_CONTEXT_CHARS = 4500
+    # Feature toggle: set to True to re-enable Stage 2 final research plan generation.
+    ENABLE_RESEARCH_PLAN_GENERATION = False
 
     def __init__(self):
+        """Initialize batch refinement, single refinement, and research plan prompts."""
         self.refine_batch_prompt = """You are the Refinement & Research Planner Agent of ResearchPilot, strictly specialized in pharmaceutical, biomedical, and computational drug discovery.
 
 Research Question: "{research_question}"
@@ -135,6 +138,7 @@ Return valid JSON ONLY:
 
     @staticmethod
     def _ensure_str_list(value: Any) -> List[str]:
+        """Coerce an arbitrary LLM field into a list of non-empty strings."""
         if value is None:
             return []
         if isinstance(value, list):
@@ -145,6 +149,7 @@ Return valid JSON ONLY:
 
     @staticmethod
     def _normalize_confidence(value: Any) -> Optional[float]:
+        """Clamp updated confidence score to [0.0, 1.0], normalizing percentages."""
         if value is None:
             return None
         try:
@@ -160,6 +165,7 @@ Return valid JSON ONLY:
         hypotheses: List[HypothesisItem],
         critiques_by_id: Dict[str, HypothesisCritique],
     ) -> str:
+        """Pair each hypothesis with its critic weaknesses, gaps, and mitigations."""
         blocks: List[str] = []
         for h in hypotheses:
             c = critiques_by_id.get(h.id)
@@ -191,6 +197,7 @@ Return valid JSON ONLY:
     def _build_literature_brief(
         papers: List[PaperSummary], synthesis: str
     ) -> str:
+        """Summarize synthesis and top 5 papers into a compact Stage 2 plan prompt context."""
         lines: List[str] = []
         if synthesis:
             lines.append(f"Synthesis: {synthesis[:1200]}")
@@ -202,6 +209,7 @@ Return valid JSON ONLY:
     def _parse_refined_item(
         self, raw: Dict[str, Any], fallback_hyp: HypothesisItem
     ) -> RefinedHypothesis:
+        """Build a validated RefinedHypothesis with safe fallbacks from the original hypothesis."""
         return RefinedHypothesis(
             hypothesis_id=str(raw.get("hypothesis_id") or fallback_hyp.id),
             original_title=str(raw.get("original_title") or fallback_hyp.title),
@@ -224,6 +232,7 @@ Return valid JSON ONLY:
     def _extract_refined_batch(
         self, raw: Any, hypotheses: List[HypothesisItem]
     ) -> tuple[Dict[str, RefinedHypothesis], str]:
+        """Match batch-refined hypotheses back to input IDs or positional fallback."""
         summary = ""
         raw_list: Any = []
         if isinstance(raw, dict):
@@ -261,6 +270,7 @@ Return valid JSON ONLY:
         critiques_by_id: Dict[str, HypothesisCritique],
         top_id: str,
     ) -> List[RefinedHypothesis]:
+        """Refine missing hypotheses one by one, falling back deterministically on LLM failure."""
         refined_list: List[RefinedHypothesis] = []
         for h in hypotheses:
             detail = self._build_hyp_critique_blocks([h], critiques_by_id)
@@ -310,6 +320,7 @@ Return valid JSON ONLY:
         request: PlannerRequest,
         primary_refined: Optional[RefinedHypothesis],
     ) -> DetailedResearchPlan:
+        """Parse Stage 2 LLM JSON into a DetailedResearchPlan with phase defaults."""
         if not isinstance(raw, dict):
             raise ValueError("LLM returned non-object JSON for research plan.")
 
@@ -368,6 +379,7 @@ Return valid JSON ONLY:
     # ------------------------------------------------------------------
 
     def process(self, request: PlannerRequest) -> PlannerResponse:
+        """Refine hypotheses from critic feedback and build a research plan if enabled."""
         enable_thinking = not request.fast_mode
         critiques_by_id = {c.hypothesis_id: c for c in request.critiques}
         synthesis_text = (request.literature_synthesis or "").strip() or "No literature synthesis provided."
@@ -455,26 +467,36 @@ Return valid JSON ONLY:
             else "None"
         )
 
-        # Stage 2: Detailed Research Plan Creation
-        plan_prompt = self.plan_prompt.format(
-            research_question=request.research_question,
-            goals=request.goals or "None specified",
-            constraints=request.constraints or "None specified",
-            compilation_task=request.compilation_task or "Compile a detailed, structured drug discovery roadmap with methodologies, timelines, and resources.",
-            primary_refined_block=primary_block,
-            secondary_refined_block=secondary_block,
-            literature_brief=self._build_literature_brief(request.literature_summaries, synthesis_text),
-        )
-        raw_plan = local_llm_service.generate_json_response(
-            plan_prompt, enable_thinking=enable_thinking, model=request.model
-        )
-        research_plan = self._parse_research_plan(raw_plan, request, primary_refined)
+        # Stage 2: Detailed Research Plan Creation (disabled when ENABLE_RESEARCH_PLAN_GENERATION is False)
+        research_plan: Optional[DetailedResearchPlan] = None
+        if self.ENABLE_RESEARCH_PLAN_GENERATION:
+            plan_prompt = self.plan_prompt.format(
+                research_question=request.research_question,
+                goals=request.goals or "None specified",
+                constraints=request.constraints or "None specified",
+                compilation_task=request.compilation_task or "Compile a detailed, structured drug discovery roadmap with methodologies, timelines, and resources.",
+                primary_refined_block=primary_block,
+                secondary_refined_block=secondary_block,
+                literature_brief=self._build_literature_brief(request.literature_summaries, synthesis_text),
+            )
+            raw_plan = local_llm_service.generate_json_response(
+                plan_prompt, enable_thinking=enable_thinking, model=request.model
+            )
+            research_plan = self._parse_research_plan(raw_plan, request, primary_refined)
+        else:
+            logger.info("Stage 2 final research plan generation is disabled (ENABLE_RESEARCH_PLAN_GENERATION=False).")
 
         if not overall_summary:
-            overall_summary = (
-                f"Refined {len(refined_hypotheses)} hypothesis/hypotheses incorporating Critic & Evidence feedback "
-                f"and compiled a {len(research_plan.methodology_phases)}-phase research plan for '{request.research_question}'."
-            )
+            if research_plan is not None:
+                overall_summary = (
+                    f"Refined {len(refined_hypotheses)} hypothesis/hypotheses incorporating Critic & Evidence feedback "
+                    f"and compiled a {len(research_plan.methodology_phases)}-phase research plan for '{request.research_question}'."
+                )
+            else:
+                overall_summary = (
+                    f"Refined {len(refined_hypotheses)} hypothesis/hypotheses incorporating Critic & Evidence feedback "
+                    f"for '{request.research_question}'."
+                )
 
         return PlannerResponse(
             research_question=request.research_question,

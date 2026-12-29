@@ -17,6 +17,7 @@ app.add_middleware(
 # Health endpoint
 @app.get("/health", tags=["Health"])
 def health_check():
+    """Return service liveness status for health probes."""
     return {"status": "ok"}
 
 # Mount API Router

@@ -5,6 +5,7 @@ from app.core.logging import logger
 
 class ArxivService:
     def __init__(self):
+        """Configure the rate-limited arXiv API client."""
         self.client = arxiv.Client(
             page_size=5,
             delay_seconds=3,
@@ -12,6 +13,7 @@ class ArxivService:
         )
 
     def clean_query(self, raw_query: str, max_terms: int = 4) -> str:
+        """Convert free-form query text into an arXiv boolean AND query of core terms."""
         # Remove possessives ('s) and punctuation so arXiv doesn't treat 's' as a token
         cleaned = re.sub(r"['’]s\b", "", raw_query)
         cleaned = re.sub(r'[\?\!\.\:\;\,\"\'\-\(\)]', ' ', cleaned)
@@ -23,6 +25,7 @@ class ArxivService:
         return " AND ".join(f"all:{w}" for w in selected)
 
     def _run_search(self, query_str: str, max_results: int) -> List[Dict]:
+        """Execute an arXiv search and normalize paper metadata fields."""
         search = arxiv.Search(
             query=query_str,
             max_results=max_results,

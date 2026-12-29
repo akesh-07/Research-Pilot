@@ -9,6 +9,7 @@ from app.core.config import settings
 
 class LiteratureAgent:
     def __init__(self):
+        """Initialize batch, fallback, and cross-literature synthesis prompts."""
         # ── BATCH PROMPT: all uploaded documents in one call ──────────────────
         self.batch_uploaded_prompt = """You are the Literature Search Agent of ResearchPilot, strictly and exclusively specialized in pharmaceutical, biomedical, and computational drug discovery.
 
@@ -385,6 +386,7 @@ Return valid JSON only:
     # ------------------------------------------------------------------
 
     def process(self, request: LiteratureRequest) -> LiteratureResponse:
+        """Analyze uploaded files, fetch and summarize web papers, and synthesize findings."""
         uploaded_summaries: List[PaperSummary] = []
         discovered_papers: List[PaperSummary] = []
 
@@ -429,6 +431,7 @@ Return valid JSON only:
                 max_total_results=max_web_results,
             )
 
+            # Retry with the full question if keyword extraction returned zero hits
             if not raw_papers and search_query != request.research_question:
                 logger.info("Retrying search with raw research question terms...")
                 raw_papers = academic_search_service.search(

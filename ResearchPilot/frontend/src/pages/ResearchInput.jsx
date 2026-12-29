@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';
-import { UploadCloud, Loader2, Globe, Check, BookOpen, Cpu, RefreshCw } from 'lucide-react';
+import { UploadCloud, Loader2, Globe, Check, BookOpen, Cpu, RefreshCw, AlertTriangle } from 'lucide-react';
 import api from '../services/api';
 
+// Return current epoch timestamp in ms for supervisor duration tracking
 const nowMs = () => Date.now();
 
 const ACADEMIC_SOURCES = [
@@ -41,6 +42,7 @@ const ACADEMIC_SOURCES = [
   }
 ];
 
+// Render the drug discovery mission input form, source picker, and model selector
 export default function ResearchInput() {
   const { register, handleSubmit, formState: { errors } } = useForm();
   const [loading, setLoading] = useState(false);
@@ -50,8 +52,10 @@ export default function ResearchInput() {
   const [selectedModel, setSelectedModel] = useState('google_txgemma-9b-chat');
   const [modelsLoading, setModelsLoading] = useState(false);
   const [lmStudioReachable, setLmStudioReachable] = useState(true);
+  const [irrelevantModal, setIrrelevantModal] = useState({ open: false, reason: '' });
   const navigate = useNavigate();
 
+  // Populate available LM Studio models and preserve a valid selection
   const applyModelsResponse = useCallback((res) => {
     const models = res.data?.models || [];
     setAvailableModels(models);
@@ -63,6 +67,7 @@ export default function ResearchInput() {
     }
   }, []);
 
+  // Fetch installed LM Studio models on demand via the Refresh button
   const fetchModels = useCallback(async () => {
     setModelsLoading(true);
     try {
@@ -89,6 +94,7 @@ export default function ResearchInput() {
     return () => { cancelled = true; };
   }, [applyModelsResponse]);
 
+  // Toggle an academic literature source while keeping at least one active
   const toggleSource = (sourceId) => {
     setSelectedSources(prev => {
       if (prev.includes(sourceId)) {
@@ -100,6 +106,7 @@ export default function ResearchInput() {
     });
   };
 
+  // Select all academic sources or collapse back to arXiv only
   const toggleAllSources = () => {
     if (selectedSources.length === ACADEMIC_SOURCES.length) {
       setSelectedSources(['arxiv']);
@@ -108,6 +115,7 @@ export default function ResearchInput() {
     }
   };
 
+  // Upload inputs, validate domain via Supervisor, and navigate to TaskBoard if relevant
   const onSubmit = async (data) => {
     if (selectedSources.length === 0) {
       alert("Please select at least one academic literature source.");
@@ -144,6 +152,14 @@ export default function ResearchInput() {
 
       const supervisorRes = await api.post('/supervisor/tasks', supervisorPayload);
       const supervisorDurationMs = nowMs() - submitStart;
+
+      if (supervisorRes.data?.is_relevant === false) {
+        setIrrelevantModal({
+          open: true,
+          reason: supervisorRes.data?.rejection_reason || ''
+        });
+        return;
+      }
       
       // Clear previous session cache so the new mission starts fresh
       sessionStorage.removeItem('researchpilot_taskboard_v1');
@@ -383,6 +399,49 @@ export default function ResearchInput() {
           )}
         </button>
       </form>
+
+      {/* Off-Domain / Irrelevant Query Popup */}
+      {irrelevantModal.open && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="irrelevant-domain-title"
+        >
+          <div className="card max-w-md w-full bg-surface border border-amber-500/40 shadow-2xl space-y-5 animate-in fade-in zoom-in-95 duration-200">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-amber-400" />
+              </div>
+              <div>
+                <h2 id="irrelevant-domain-title" className="text-lg font-bold text-white">
+                  Outside Drug Discovery Domain
+                </h2>
+                <p className="text-sm text-textSecondary mt-1 leading-relaxed">
+                  We don&apos;t generate plans for other domains — your research question is irrelevant to pharmaceutical or biomedical drug discovery.
+                </p>
+              </div>
+            </div>
+
+            {irrelevantModal.reason && (
+              <div className="text-xs text-textSecondary bg-background/60 p-3 rounded-lg border border-border">
+                <span className="font-semibold text-textPrimary">Reason: </span>
+                {irrelevantModal.reason}
+              </div>
+            )}
+
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => setIrrelevantModal({ open: false, reason: '' })}
+                className="btn-primary px-5 py-2.5 text-sm font-semibold"
+              >
+                Return to Input Page
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

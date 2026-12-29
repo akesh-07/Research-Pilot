@@ -1,10 +1,31 @@
+from typing import Tuple
 from app.schemas.supervisor import SupervisorResponse
 from app.schemas.research import SupervisorRequest
 from app.services.local_llm_service import local_llm_service
+from app.core.logging import logger
 import json
 
 class SupervisorAgent:
     def __init__(self):
+        """Initialize domain relevance classifier and task-generation prompts."""
+        self.relevance_prompt_template = """You are a strict domain classifier for ResearchPilot, a system built EXCLUSIVELY for pharmaceutical, biomedical, and computational drug discovery.
+
+Determine whether the user's request belongs to drug discovery / biomedical therapeutics research or to an unrelated domain.
+
+User Input:
+- Research Question: "{research_question}"
+- Goals: "{goals}"
+- Constraints: "{constraints}"
+
+Mark "is_relevant": true ONLY if the inquiry involves pharmaceutical or biomedical drug discovery, medicinal chemistry, pharmacology, toxicology/ADMET, molecular targets, ligands/inhibitors/biologics, QSAR/docking/molecular dynamics for therapeutics, or diseases/biological mechanisms with therapeutic intent.
+Mark "is_relevant": false if the inquiry is about any other domain (e.g., general software/web development, finance/stocks, sports, cooking, civil/mechanical engineering, general entertainment, unrelated ML/AI tasks, etc.).
+
+Return valid JSON ONLY:
+{{
+  "is_relevant": true,
+  "reason": "Brief 1-sentence explanation."
+}}"""
+
         self.prompt_template = """You are the Supervisor Agent of ResearchPilot, an autonomous AI research system specialized STRICTLY AND EXCLUSIVELY in pharmaceutical, biomedical, and computational drug discovery.
 
 CRITICAL USER PROMPT ADHERENCE AND SCOPE CONSTRAINTS:
@@ -61,7 +82,46 @@ Expected JSON Output Format (Do not output anything else):
   ]
 }}"""
 
+    def _check_domain_relevance(self, request: SupervisorRequest) -> Tuple[bool, str]:
+        """Verify the query belongs to pharmaceutical/biomedical drug discovery before task generation."""
+        relevance_prompt = self.relevance_prompt_template.format(
+            research_question=request.research_question,
+            goals=request.goals or "None specified",
+            constraints=request.constraints or "None specified",
+        )
+        try:
+            result = local_llm_service.generate_json_response(
+                relevance_prompt, enable_thinking=False, model=request.model
+            )
+            if isinstance(result, dict) and "is_relevant" in result:
+                raw_flag = result.get("is_relevant")
+                # Handle string booleans returned by smaller quantized models
+                if isinstance(raw_flag, str):
+                    is_relevant = raw_flag.strip().lower() in ("true", "yes", "1")
+                else:
+                    is_relevant = bool(raw_flag)
+                reason = str(result.get("reason") or "").strip()
+                return is_relevant, reason
+        except Exception as exc:
+            # Fail open on classifier JSON errors so valid drug discovery runs are not blocked
+            logger.warning(f"Domain relevance check failed, proceeding with task generation: {exc}")
+        return True, ""
+
     def process(self, request: SupervisorRequest) -> SupervisorResponse:
+        """Gate off-domain requests first, then generate the 5 sequential agent tasks."""
+        is_relevant, reason = self._check_domain_relevance(request)
+        if not is_relevant:
+            logger.info(
+                f"SupervisorAgent rejected off-domain query: '{request.research_question}' ({reason})"
+            )
+            return SupervisorResponse(
+                is_relevant=False,
+                rejection_reason=reason
+                or "This query is outside pharmaceutical and biomedical drug discovery.",
+                workflow_name="",
+                agent_tasks=[],
+            )
+
         file_metadata_str = json.dumps([f.model_dump() for f in request.uploaded_files], indent=2)
         
         prompt = self.prompt_template.format(

@@ -8,6 +8,7 @@ router = APIRouter()
 
 @router.post("/tasks", response_model=SupervisorResponse)
 def generate_tasks(request: SupervisorRequest):
+    """Validate domain relevance and generate the 5-agent task workflow."""
     try:
         response = supervisor_agent.process(request)
         return response

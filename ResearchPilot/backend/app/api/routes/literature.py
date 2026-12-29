@@ -7,6 +7,7 @@ router = APIRouter()
 
 @router.post("/summarize", response_model=LiteratureResponse)
 def summarize_literature(request: LiteratureRequest):
+    """Run literature search, summarization, and cross-paper synthesis."""
     try:
         response = literature_agent.process(request)
         return response

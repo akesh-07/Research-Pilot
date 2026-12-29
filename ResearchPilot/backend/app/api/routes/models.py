@@ -12,11 +12,13 @@ class SwitchModelRequest(BaseModel):
 
 @router.get("")
 def get_models():
+    """List installed LM Studio models and their current load state."""
     return local_llm_service.list_available_models()
 
 
 @router.post("/switch")
 def switch_model(request: SwitchModelRequest):
+    """Load the requested LM Studio model and return the refreshed model list."""
     try:
         result = local_llm_service.ensure_model_loaded(request.model)
         return {

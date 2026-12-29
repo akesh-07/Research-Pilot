@@ -5,6 +5,7 @@ from app.core.logging import logger
 
 class OpenAlexService:
     def __init__(self):
+        """Set OpenAlex works endpoint and polite pool User-Agent header."""
         self.base_url = "https://api.openalex.org/works"
         self.headers = {
             "User-Agent": "ResearchPilot/1.0 (mailto:researchpilot.platform@gmail.com)"

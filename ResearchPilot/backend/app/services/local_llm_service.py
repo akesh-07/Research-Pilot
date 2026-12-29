@@ -15,6 +15,7 @@ class LocalLLMService:
     DEFAULT_MODEL = "qwen_qwen3-8b"
 
     def __init__(self):
+        """Initialize the OpenAI-compatible LM Studio client and model-switch lock."""
         # LM Studio exposes an OpenAI-compatible API on port 1234 by default.
         logger.info("Connecting to LM Studio Local Server...")
         self.client = OpenAI(base_url=f"{self.LM_STUDIO_ORIGIN}/v1", api_key="lm-studio")
@@ -47,6 +48,7 @@ class LocalLLMService:
         return content.strip()
 
     def _fetch_lm_studio_models_raw(self) -> List[Dict[str, Any]]:
+        """Fetch raw model descriptors from LM Studio's local REST API."""
         res = requests.get(f"{self.LM_STUDIO_ORIGIN}/api/v1/models", timeout=3)
         res.raise_for_status()
         data = res.json()
@@ -122,6 +124,7 @@ class LocalLLMService:
             }
 
     def _supports_thinking(self, model_key: str) -> bool:
+        """Return whether the target model supports reasoning/thinking tokens."""
         info = self.list_available_models()
         for m in info.get("models", []):
             if m.get("key") == model_key:
@@ -191,11 +194,13 @@ class LocalLLMService:
         enable_thinking: bool = True,
         model: Optional[str] = None,
     ) -> dict:
+        """Ensure target model is loaded in LM Studio, run chat completion, and parse JSON."""
         content = ""
         target_model = (model or self.DEFAULT_MODEL).strip()
         try:
             self.ensure_model_loaded(target_model)
             supports_thinking = self._supports_thinking(target_model)
+            # Appending /no_think disables hidden reasoning tokens on Qwen3 models in fast mode
             use_no_think = supports_thinking and not enable_thinking
 
             logger.info(

@@ -6,12 +6,14 @@ from app.core.logging import logger
 
 class PubMedService:
     def __init__(self):
+        """Set NCBI E-Utilities base URL and User-Agent header."""
         self.base_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
         self.headers = {
             "User-Agent": "ResearchPilot/1.0 (academic-assistant)"
         }
 
     def clean_query(self, raw_query: str, max_terms: int = 5) -> str:
+        """Strip punctuation and stopwords to keep top core biomedical terms."""
         # Remove possessives ('s) and punctuation, split hyphens into spaces
         cleaned = re.sub(r"['’]s\b", "", raw_query)
         cleaned = re.sub(r'[\?\!\:\;\,\"\'\-\(\)]', ' ', cleaned)
@@ -21,6 +23,7 @@ class PubMedService:
         return " ".join(selected) if selected else raw_query
 
     def _esearch(self, term: str, max_results: int) -> List[str]:
+        """Query PubMed esearch and return matching PMID strings."""
         esearch_url = f"{self.base_url}/esearch.fcgi"
         params = {
             "db": "pubmed",

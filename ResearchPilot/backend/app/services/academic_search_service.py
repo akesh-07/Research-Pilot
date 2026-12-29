@@ -16,6 +16,7 @@ AVAILABLE_SOURCES = {
 
 class AcademicSearchService:
     def __init__(self):
+        """Initialize the multi-source academic search orchestrator."""
         pass
 
     def _normalize_title(self, title: str) -> str:
@@ -48,6 +49,7 @@ class AcademicSearchService:
                 service = AVAILABLE_SOURCES[source_key]["service"]
                 # In arxiv_service, ensure 'source' key is populated
                 def fetch_source(s_key, s_service):
+                    """Query one academic backend and tag each paper with its source key."""
                     papers = s_service.search_papers(query, max_results=per_source)
                     for p in papers:
                         if "source" not in p:

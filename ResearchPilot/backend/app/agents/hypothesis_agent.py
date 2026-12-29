@@ -32,6 +32,7 @@ class HypothesisAgent:
     ]
 
     def __init__(self):
+        """Initialize gap-analysis, batch hypothesis, and single-hypothesis fallback prompts."""
         self.analysis_prompt = """You are the Hypothesis Generator Agent of ResearchPilot, strictly specialized in pharmaceutical and biomedical drug discovery.
 
 Research Question: "{research_question}"
@@ -140,6 +141,7 @@ Return valid JSON ONLY:
 
     @staticmethod
     def _ensure_str_list(value: Any) -> List[str]:
+        """Coerce an arbitrary LLM field into a list of non-empty strings."""
         if value is None:
             return []
         if isinstance(value, list):
@@ -150,12 +152,14 @@ Return valid JSON ONLY:
 
     @staticmethod
     def _normalize_confidence(value: Any) -> Optional[float]:
+        """Clamp confidence scores to [0.0, 1.0], converting 0-100 percentages if needed."""
         if value is None:
             return None
         try:
             score = float(value)
         except (TypeError, ValueError):
             return None
+        # Normalize percentage-style scores (e.g., 85 -> 0.85)
         if score > 1.0 and score <= 100.0:
             score = score / 100.0
         return round(max(0.0, min(1.0, score)), 2)
@@ -195,6 +199,7 @@ Return valid JSON ONLY:
     def _format_gaps_and_connections(
         gaps: List[ResearchGap], connections: List[CrossPaperConnection]
     ) -> str:
+        """Render extracted gaps and cross-paper insights as compact bullet lines."""
         lines: List[str] = []
         for g in gaps:
             lines.append(f"- {g.gap_id} ({g.title}): {g.description}")
@@ -203,6 +208,7 @@ Return valid JSON ONLY:
         return "\n".join(lines) if lines else "None pre-extracted; derive directly from literature."
 
     def _parse_gaps(self, raw_gaps: Any) -> List[ResearchGap]:
+        """Parse raw LLM gap objects into validated ResearchGap models."""
         if not isinstance(raw_gaps, list):
             return []
         gaps: List[ResearchGap] = []
@@ -219,6 +225,7 @@ Return valid JSON ONLY:
         return gaps
 
     def _parse_connections(self, raw_conns: Any) -> List[CrossPaperConnection]:
+        """Parse raw LLM connection objects into validated CrossPaperConnection models."""
         if not isinstance(raw_conns, list):
             return []
         connections: List[CrossPaperConnection] = []
@@ -235,6 +242,7 @@ Return valid JSON ONLY:
         return connections
 
     def _parse_hypothesis_item(self, h: Dict[str, Any], idx: int) -> HypothesisItem:
+        """Convert one raw hypothesis dict into a normalized HypothesisItem."""
         return HypothesisItem(
             id=str(h.get("id") or f"H{idx}"),
             title=str(h.get("title") or f"Hypothesis {idx}"),
@@ -255,6 +263,7 @@ Return valid JSON ONLY:
         )
 
     def _normalize_hypotheses_list(self, raw: Any) -> List[HypothesisItem]:
+        """Extract and parse the hypothesis array from dict-wrapped or bare list LLM output."""
         if isinstance(raw, dict):
             raw_hyps = raw.get("hypotheses")
             if raw_hyps is None:
@@ -314,6 +323,7 @@ Return valid JSON ONLY:
     # ------------------------------------------------------------------
 
     def process(self, request: HypothesisRequest) -> HypothesisResponse:
+        """Extract gaps/connections from literature and generate diverse, testable hypotheses."""
         num_hypotheses = request.num_hypotheses or 4
         enable_thinking = not request.fast_mode
         literature_context = self._build_literature_context(request.literature_summaries)

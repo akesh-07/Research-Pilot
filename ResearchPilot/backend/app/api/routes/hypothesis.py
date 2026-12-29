@@ -8,6 +8,7 @@ router = APIRouter()
 
 @router.post("/generate", response_model=HypothesisResponse)
 def generate_hypotheses(request: HypothesisRequest):
+    """Identify research gaps and generate testable drug discovery hypotheses."""
     try:
         return hypothesis_agent.process(request)
     except Exception as e:

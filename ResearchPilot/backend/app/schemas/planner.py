@@ -58,5 +58,5 @@ class DetailedResearchPlan(BaseModel):
 class PlannerResponse(BaseModel):
     research_question: str
     refined_hypotheses: List[RefinedHypothesis] = []
-    research_plan: DetailedResearchPlan
+    research_plan: Optional[DetailedResearchPlan] = None
     overall_summary: str = ""

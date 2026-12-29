@@ -5,12 +5,14 @@ from app.core.logging import logger
 
 class CrossrefService:
     def __init__(self):
+        """Set Crossref REST endpoint and polite pool User-Agent header."""
         self.base_url = "https://api.crossref.org/works"
         self.headers = {
             "User-Agent": "ResearchPilot/1.0 (mailto:researchpilot.platform@gmail.com)"
         }
 
     def clean_abstract(self, raw_abstract: str) -> str:
+        """Strip JATS XML tags and collapse whitespace from Crossref abstracts."""
         if not raw_abstract:
             return ""
         # Strip JATS or XML tags like <jats:p>, <jats:sec>, etc.

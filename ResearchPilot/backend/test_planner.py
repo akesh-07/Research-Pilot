@@ -141,7 +141,20 @@ class TestPlannerAgent(unittest.TestCase):
         )
 
     @patch("app.agents.planner_agent.local_llm_service.generate_json_response")
-    def test_two_stage_refinement_and_plan_creation(self, mock_llm):
+    def test_refinement_only_when_plan_generation_disabled(self, mock_llm):
+        mock_llm.return_value = SAMPLE_REFINE_OUTPUT
+
+        res = planner_agent.process(self.sample_request)
+
+        self.assertEqual(mock_llm.call_count, 1)
+        self.assertEqual(len(res.refined_hypotheses), 2)
+        self.assertTrue(res.refined_hypotheses[0].is_primary_refined)
+        self.assertEqual(res.refined_hypotheses[0].updated_confidence, 0.91)
+        self.assertIsNone(res.research_plan)
+
+    @patch.object(planner_agent, "ENABLE_RESEARCH_PLAN_GENERATION", True)
+    @patch("app.agents.planner_agent.local_llm_service.generate_json_response")
+    def test_two_stage_refinement_and_plan_creation_when_enabled(self, mock_llm):
         mock_llm.side_effect = [SAMPLE_REFINE_OUTPUT, SAMPLE_PLAN_OUTPUT]
 
         res = planner_agent.process(self.sample_request)
@@ -160,18 +173,17 @@ class TestPlannerAgent(unittest.TestCase):
             ValueError("Unterminated string at char 5212"),
             SAMPLE_REFINE_OUTPUT["refined_hypotheses"][0],
             SAMPLE_REFINE_OUTPUT["refined_hypotheses"][1],
-            SAMPLE_PLAN_OUTPUT,
         ]
 
         res = planner_agent.process(self.sample_request)
 
-        self.assertEqual(mock_llm.call_count, 4)
+        self.assertEqual(mock_llm.call_count, 3)
         self.assertEqual(len(res.refined_hypotheses), 2)
-        self.assertEqual(res.research_plan.methodology_phases[1].phase_id, "P2")
+        self.assertIsNone(res.research_plan)
 
     @patch("app.agents.planner_agent.local_llm_service.generate_json_response")
     def test_api_endpoint_refine_and_plan(self, mock_llm):
-        mock_llm.side_effect = [SAMPLE_REFINE_OUTPUT, SAMPLE_PLAN_OUTPUT]
+        mock_llm.return_value = SAMPLE_REFINE_OUTPUT
 
         response = self.client.post(
             "/api/planner/refine-and-plan",
@@ -181,7 +193,7 @@ class TestPlannerAgent(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(len(data["refined_hypotheses"]), 2)
-        self.assertEqual(data["research_plan"]["methodology_phases"][0]["phase_id"], "P1")
+        self.assertIsNone(data["research_plan"])
 
 
 if __name__ == "__main__":

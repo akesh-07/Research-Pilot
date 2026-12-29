@@ -8,6 +8,7 @@ router = APIRouter()
 
 @router.post("/evaluate", response_model=CriticResponse)
 def evaluate_hypotheses(request: CriticRequest):
+    """Critique candidate hypotheses against evidence and return ranked verdicts."""
     try:
         return critic_agent.process(request)
     except Exception as e:

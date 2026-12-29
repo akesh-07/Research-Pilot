@@ -6,6 +6,7 @@ import json
 
 class GeminiService:
     def __init__(self):
+        """Configure the Gemini client and drug-discovery system instruction."""
         self.api_key = settings.GEMINI_API_KEY
         if not self.api_key:
             logger.warning("GEMINI_API_KEY is not set in environment variables.")
@@ -27,6 +28,7 @@ class GeminiService:
         )
 
     def generate_json_response(self, prompt: str) -> dict:
+        """Send a prompt to Gemini and parse the JSON response payload."""
         if not self.api_key:
             raise Exception("Gemini API key is missing.")
             

@@ -22,14 +22,15 @@ class HypothesisCritique(BaseModel):
     hypothesis_title: str
     verdict: str  # e.g., "Strongly Supported", "Moderately Supported", "Speculative / High Risk", "Weak / Refuted"
     overall_score: float
-    scientific_plausibility: str
+    summary: str = ""
+    scientific_plausibility: str = ""
     plausibility_score: Optional[float] = None
     supporting_evidence: List[str] = []
     contradicting_evidence: List[str] = []
-    novelty_check: str
+    novelty_check: str = ""
     novelty_score: Optional[float] = None
     assumption_checking: List[str] = []
-    testability: str
+    testability: str = ""
     testability_score: Optional[float] = None
     weaknesses: List[str] = []
     evidence_gaps: List[str] = []

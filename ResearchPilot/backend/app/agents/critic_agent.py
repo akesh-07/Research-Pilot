@@ -24,6 +24,7 @@ class CriticAgent:
     MAX_LITERATURE_CHARS = 5500
 
     def __init__(self):
+        """Initialize batch and single-hypothesis critique prompts."""
         self.batch_critique_prompt = """You are the Critic & Evidence Agent of ResearchPilot, an autonomous multi-agent AI system strictly specialized in pharmaceutical, biomedical, and computational drug discovery.
 
 CRITICAL EVALUATION DIRECTIVE:
@@ -42,14 +43,12 @@ LITERATURE EVIDENCE:
 CANDIDATE HYPOTHESES TO CRITIQUE ({n_hypotheses} total):
 {hypotheses_block}
 
-For EACH hypothesis, evaluate all 7 dimensions concisely (1-2 crisp sentences per text field, 1-3 short items per list) so the full JSON remains compact and valid:
-1. scientific_plausibility + plausibility_score (0.0 to 1.0)
+For EACH hypothesis, evaluate concisely (1-2 crisp sentences per text field, 1-3 short items per list) so the full JSON remains compact and valid:
+1. summary (2-3 sentence combined evaluation covering scientific plausibility, novelty relative to cited literature, and experimental/computational testability within constraints)
 2. supporting_evidence (cite provided paper titles/metrics; never invent fake citations)
 3. contradicting_evidence (conflicting results, translational barriers, or missing proof)
-4. novelty_check + novelty_score (0.0 to 1.0)
-5. assumption_checking (implicit assumptions and whether evidence supports them)
-6. testability + testability_score (0.0 to 1.0; experimental/computational feasibility within constraints)
-7. weaknesses (biochemical, selectivity, PK/ADMET, or clinical liabilities)
+4. assumption_checking (implicit assumptions and whether evidence supports them)
+5. weaknesses (biochemical, selectivity, PK/ADMET, or clinical liabilities)
 Plus: verdict ("Strongly Supported", "Moderately Supported", "Speculative / High Risk", or "Weak / Refuted"), overall_score (0.0 to 1.0), evidence_gaps, and recommended_mitigations.
 
 Return valid JSON ONLY:
@@ -61,15 +60,10 @@ Return valid JSON ONLY:
       "hypothesis_title": "Title",
       "verdict": "Strongly Supported",
       "overall_score": 0.84,
-      "scientific_plausibility": "1-2 sentence assessment.",
-      "plausibility_score": 0.88,
+      "summary": "2-3 sentence combined assessment of scientific plausibility, novelty, and testability.",
       "supporting_evidence": ["Evidence 1 citing paper"],
       "contradicting_evidence": ["Counter-evidence or limitation 1"],
-      "novelty_check": "1-2 sentence novelty assessment.",
-      "novelty_score": 0.78,
       "assumption_checking": ["Assumption 1: status/validity"],
-      "testability": "1-2 sentence testability & assay feasibility assessment.",
-      "testability_score": 0.86,
       "weaknesses": ["Weakness or ADMET/toxicity risk 1"],
       "evidence_gaps": ["Missing validation data 1"],
       "recommended_mitigations": ["Actionable mitigation 1"]
@@ -87,7 +81,7 @@ Literature Context:
 {literature_synthesis}
 {literature_context}
 
-Evaluate THIS single hypothesis rigorously across all 7 critic dimensions:
+Evaluate THIS single hypothesis rigorously across plausibility, novelty, testability, evidence, assumptions, and weaknesses:
 - ID: {hypothesis_id}
 - Title: {hypothesis_title}
 - Perspective: {perspective}
@@ -97,21 +91,16 @@ Evaluate THIS single hypothesis rigorously across all 7 critic dimensions:
 - Testable Predictions: {testable_predictions}
 - Initial Risks: {potential_risks}
 
-Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
+Return valid JSON ONLY (keep fields concise):
 {{
   "hypothesis_id": "{hypothesis_id}",
   "hypothesis_title": "{hypothesis_title}",
   "verdict": "Strongly Supported | Moderately Supported | Speculative / High Risk | Weak / Refuted",
   "overall_score": 0.8,
-  "scientific_plausibility": "1-2 sentence biochemical plausibility evaluation.",
-  "plausibility_score": 0.82,
+  "summary": "2-3 sentence combined assessment of scientific plausibility, novelty, and testability.",
   "supporting_evidence": ["Supporting evidence point"],
   "contradicting_evidence": ["Contradicting evidence or limitation"],
-  "novelty_check": "1-2 sentence novelty evaluation.",
-  "novelty_score": 0.75,
   "assumption_checking": ["Key assumption and validity check"],
-  "testability": "1-2 sentence testability and assay feasibility evaluation.",
-  "testability_score": 0.85,
   "weaknesses": ["Key scientific/ADMET/selectivity weakness"],
   "evidence_gaps": ["Specific missing evidence"],
   "recommended_mitigations": ["Concrete mitigation step"]
@@ -123,6 +112,7 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
 
     @staticmethod
     def _ensure_str_list(value: Any) -> List[str]:
+        """Coerce an arbitrary LLM field into a list of non-empty strings."""
         if value is None:
             return []
         if isinstance(value, list):
@@ -133,6 +123,7 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
 
     @staticmethod
     def _normalize_score(value: Any) -> Optional[float]:
+        """Clamp score to [0.0, 1.0], converting 0-100 percentages if needed."""
         if value is None:
             return None
         try:
@@ -145,6 +136,7 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
 
     @staticmethod
     def _derive_verdict(overall_score: float, raw_verdict: Any) -> str:
+        """Return explicit verdict or map overall_score to a standard verdict tier."""
         verdict = str(raw_verdict or "").strip()
         if verdict:
             return verdict
@@ -157,6 +149,7 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
         return "Weak / Refuted"
 
     def _build_literature_context(self, papers: List[PaperSummary]) -> str:
+        """Format literature summaries within MAX_LITERATURE_CHARS for critic prompts."""
         if not papers:
             return "No external or uploaded literature summaries were provided."
 
@@ -182,6 +175,7 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
 
     @staticmethod
     def _build_hypotheses_block(hypotheses: List[HypothesisItem]) -> str:
+        """Format candidate hypotheses into a compact prompt block for batch evaluation."""
         blocks: List[str] = []
         for h in hypotheses:
             evidence_str = "; ".join(h.evidence_basis[:3]) if h.evidence_basis else "None listed"
@@ -200,36 +194,41 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
     def _parse_critique_item(
         self, raw: Dict[str, Any], fallback_hyp: HypothesisItem
     ) -> HypothesisCritique:
+        """Normalize scores, combine legacy fields into summary if needed, and build HypothesisCritique."""
         plausibility_score = self._normalize_score(raw.get("plausibility_score"))
         novelty_score = self._normalize_score(raw.get("novelty_score"))
         testability_score = self._normalize_score(raw.get("testability_score"))
 
         overall_score = self._normalize_score(raw.get("overall_score"))
         if overall_score is None:
+            # Average legacy sub-scores when overall_score is omitted
             sub_scores = [
                 s for s in (plausibility_score, novelty_score, testability_score) if s is not None
             ]
             overall_score = round(sum(sub_scores) / len(sub_scores), 2) if sub_scores else 0.65
+
+        scientific_plausibility = str(raw.get("scientific_plausibility") or "").strip()
+        novelty_check = str(raw.get("novelty_check") or "").strip()
+        testability = str(raw.get("testability") or "").strip()
+        combined_summary = str(raw.get("summary") or "").strip()
+        if not combined_summary:
+            parts = [p for p in (scientific_plausibility, novelty_check, testability) if p]
+            combined_summary = " ".join(parts) if parts else "Evaluation summary not explicitly detailed."
 
         return HypothesisCritique(
             hypothesis_id=str(raw.get("hypothesis_id") or fallback_hyp.id),
             hypothesis_title=str(raw.get("hypothesis_title") or fallback_hyp.title),
             verdict=self._derive_verdict(overall_score, raw.get("verdict")),
             overall_score=overall_score,
-            scientific_plausibility=str(
-                raw.get("scientific_plausibility") or "Scientific plausibility not explicitly detailed."
-            ).strip(),
+            summary=combined_summary,
+            scientific_plausibility=scientific_plausibility,
             plausibility_score=plausibility_score,
             supporting_evidence=self._ensure_str_list(raw.get("supporting_evidence")),
             contradicting_evidence=self._ensure_str_list(raw.get("contradicting_evidence")),
-            novelty_check=str(
-                raw.get("novelty_check") or "Novelty relative to cited literature requires further verification."
-            ).strip(),
+            novelty_check=novelty_check,
             novelty_score=novelty_score,
             assumption_checking=self._ensure_str_list(raw.get("assumption_checking")),
-            testability=str(
-                raw.get("testability") or "Testable using standard biochemical and cellular assays."
-            ).strip(),
+            testability=testability,
             testability_score=testability_score,
             weaknesses=self._ensure_str_list(raw.get("weaknesses")),
             evidence_gaps=self._ensure_str_list(raw.get("evidence_gaps")),
@@ -239,6 +238,7 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
     def _extract_batch_critiques(
         self, raw: Any, hypotheses: List[HypothesisItem]
     ) -> tuple[Dict[str, HypothesisCritique], str]:
+        """Map batch LLM critique output back to each hypothesis by ID or position."""
         summary = ""
         raw_list: Any = []
         if isinstance(raw, dict):
@@ -276,6 +276,7 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
         literature_context: str,
         synthesis_text: str,
     ) -> List[HypothesisCritique]:
+        """Per-hypothesis fallback used when batch critique fails or omits items."""
         critiques: List[HypothesisCritique] = []
         for h in hypotheses:
             prompt = self.single_critique_prompt.format(
@@ -310,6 +311,7 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
     # ------------------------------------------------------------------
 
     def process(self, request: CriticRequest) -> CriticResponse:
+        """Critique all candidate hypotheses, fill gaps individually, and rank by overall score."""
         if not request.hypotheses:
             return CriticResponse(
                 research_question=request.research_question,

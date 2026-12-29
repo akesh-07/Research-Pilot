@@ -15,6 +15,7 @@ async def submit_research(
     sources: Optional[str] = Form(None),
     files: List[UploadFile] = File([])
 ):
+    """Persist uploaded files, parse selected academic sources, and return submission metadata."""
     # Save the files and get metadata
     uploaded_files_meta = save_upload_files(files)
 

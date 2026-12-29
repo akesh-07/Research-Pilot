@@ -162,6 +162,45 @@ class TestCriticAgent(unittest.TestCase):
         self.assertEqual(res.top_recommended_hypothesis_id, "H2")
 
     @patch("app.agents.critic_agent.local_llm_service.generate_json_response")
+    def test_compact_summary_format_without_subscores(self, mock_llm):
+        mock_llm.return_value = {
+            "overall_critique_summary": "H1 is the top lead.",
+            "critiques": [
+                {
+                    "hypothesis_id": "H1",
+                    "hypothesis_title": "gem-dF-Cyclopropyl metabolic block on RP-7-001",
+                    "verdict": "Strongly Supported",
+                    "overall_score": 0.85,
+                    "summary": "Biochemically sound, novel C4 modification, and directly testable via HLM stability and HTRF assays.",
+                    "supporting_evidence": ["KRAS_G12D_assay_data.pdf confirms 2.1 nM potency"],
+                    "contradicting_evidence": ["No co-crystal structure yet"],
+                    "assumption_checking": ["Switch-I loop tolerates cyclopropyl bulk"],
+                    "weaknesses": ["Moderate steric risk"],
+                },
+                {
+                    "hypothesis_id": "H2",
+                    "hypothesis_title": "KRAS G12D PROTAC degrader",
+                    "verdict": "Speculative / High Risk",
+                    "overall_score": 0.58,
+                    "summary": "Mechanistically plausible and novel PROTAC approach, though oral Ro5 compliance and ternary complex assays remain challenging.",
+                    "supporting_evidence": ["Zeng et al. 2024 proof-of-concept"],
+                    "contradicting_evidence": ["Violates Lipinski Ro5"],
+                    "assumption_checking": ["Linker clears S-IIP pocket"],
+                    "weaknesses": ["Hook effect and low oral bioavailability"],
+                },
+            ],
+        }
+
+        res = critic_agent.process(self.sample_request)
+
+        self.assertEqual(len(res.critiques), 2)
+        self.assertEqual(res.critiques[0].overall_score, 0.85)
+        self.assertIn("Biochemically sound", res.critiques[0].summary)
+        self.assertIsNone(res.critiques[0].plausibility_score)
+        self.assertIsNone(res.critiques[0].novelty_score)
+        self.assertIsNone(res.critiques[0].testability_score)
+
+    @patch("app.agents.critic_agent.local_llm_service.generate_json_response")
     def test_api_endpoint_evaluate_hypotheses(self, mock_llm):
         mock_llm.return_value = SAMPLE_BATCH_CRITIQUE
 

@@ -8,6 +8,7 @@ router = APIRouter()
 
 @router.post("/refine-and-plan", response_model=PlannerResponse)
 def refine_and_plan(request: PlannerRequest):
+    """Refine hypotheses using critic feedback and optionally build a research plan."""
     try:
         return planner_agent.process(request)
     except Exception as e:

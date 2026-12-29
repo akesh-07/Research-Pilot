@@ -37,8 +37,10 @@ import {
 import api from '../services/api';
 
 const STORAGE_KEY = 'researchpilot_taskboard_v1';
+// Return current epoch timestamp in ms for stage timing metrics
 const getNowMs = () => Date.now();
 
+// Restore persisted TaskBoard state unless a newer mission was passed via router state
 function loadStoredSession(incomingWorkflow, incomingContext) {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
@@ -59,6 +61,7 @@ function loadStoredSession(incomingWorkflow, incomingContext) {
   }
 }
 
+// Format millisecond durations into readable seconds or minutes
 function formatDuration(ms) {
   if (ms === null || ms === undefined || Number.isNaN(ms)) return null;
   const totalSeconds = Math.max(0, ms / 1000);
@@ -70,6 +73,7 @@ function formatDuration(ms) {
   return `${minutes}m ${seconds}s`;
 }
 
+// Map a supervisor agent name to its corresponding result tab ID
 function getTabForAgent(agentName = '') {
   if (agentName.includes('Literature')) return 'literature';
   if (agentName.includes('Hypothesis')) return 'hypothesis';
@@ -80,6 +84,7 @@ function getTabForAgent(agentName = '') {
   return 'pipeline';
 }
 
+// Orchestrate and display the multi-agent drug discovery pipeline stages
 export default function TaskBoard() {
   const location = useLocation();
   const navWorkflow = location.state?.workflow;
@@ -163,16 +168,46 @@ export default function TaskBoard() {
     isExecuting
   ]);
 
-  if (!initialWorkflow) {
+  if (!initialWorkflow || initialWorkflow.is_relevant === false) {
     return (
       <div className="text-center py-20">
-        <h2 className="text-2xl font-bold mb-4">No Active Workflow</h2>
-        <p className="text-textSecondary mb-6">Start a new drug discovery mission to generate tasks.</p>
-        <Link to="/" className="btn-primary">Go to Drug Discovery Input</Link>
+        {initialWorkflow?.is_relevant === false ? (
+          <div className="card max-w-md mx-auto bg-surface border border-amber-500/40 space-y-4 text-left">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-full bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0">
+                <AlertTriangle className="w-5 h-5 text-amber-400" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">Outside Drug Discovery Domain</h2>
+                <p className="text-sm text-textSecondary mt-1 leading-relaxed">
+                  We don&apos;t generate plans for other domains — your research question is irrelevant to pharmaceutical or biomedical drug discovery.
+                </p>
+              </div>
+            </div>
+            {initialWorkflow.rejection_reason && (
+              <div className="text-xs text-textSecondary bg-background/60 p-3 rounded-lg border border-border">
+                <span className="font-semibold text-textPrimary">Reason: </span>
+                {initialWorkflow.rejection_reason}
+              </div>
+            )}
+            <div className="flex justify-end">
+              <Link to="/" className="btn-primary px-5 py-2.5 text-sm font-semibold">
+                Return to Input Page
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <>
+            <h2 className="text-2xl font-bold mb-4">No Active Workflow</h2>
+            <p className="text-textSecondary mb-6">Start a new drug discovery mission to generate tasks.</p>
+            <Link to="/" className="btn-primary">Go to Drug Discovery Input</Link>
+          </>
+        )}
       </div>
     );
   }
 
+  // Execute Literature, Hypothesis, Critic, and Planner stages sequentially
   const startResearch = async () => {
     const pipelineStart = getNowMs();
     setPipelineStartedAt(pipelineStart);
@@ -312,6 +347,7 @@ export default function TaskBoard() {
           if (i === plannerTaskIndex) {
             return { ...t, status: 'completed', durationMs: plannerDuration };
           }
+          // Stage 7 compilation runs inside the Planner call, so mark it complete with 0ms
           if (compileTaskIndex !== -1 && i === compileTaskIndex) {
             return { ...t, status: 'completed', durationMs: 0 };
           }
@@ -328,6 +364,7 @@ export default function TaskBoard() {
     setIsExecuting(false);
   };
 
+  // Export the compiled research plan and refined hypotheses as a Markdown file
   const downloadResearchPlanMarkdown = () => {
     if (!plannerResults?.research_plan) return;
     const plan = plannerResults.research_plan;
@@ -1263,46 +1300,22 @@ export default function TaskBoard() {
                           <span className="px-2.5 py-1 rounded bg-background/70 border border-border font-semibold text-white">
                             Overall: {Math.round((critique.overall_score || 0) * 100)}%
                           </span>
-                          {critique.plausibility_score !== null && critique.plausibility_score !== undefined && (
-                            <span className="px-2 py-1 rounded bg-background/50 border border-border/70 text-textSecondary">
-                              Plausibility: {Math.round(critique.plausibility_score * 100)}%
-                            </span>
-                          )}
-                          {critique.novelty_score !== null && critique.novelty_score !== undefined && (
-                            <span className="px-2 py-1 rounded bg-background/50 border border-border/70 text-textSecondary">
-                              Novelty: {Math.round(critique.novelty_score * 100)}%
-                            </span>
-                          )}
-                          {critique.testability_score !== null && critique.testability_score !== undefined && (
-                            <span className="px-2 py-1 rounded bg-background/50 border border-border/70 text-textSecondary">
-                              Testability: {Math.round(critique.testability_score * 100)}%
-                            </span>
-                          )}
                         </div>
                       </div>
 
                       <h4 className="text-lg font-bold text-white">{critique.hypothesis_title}</h4>
 
-                      {/* Plausibility, Novelty, Testability */}
-                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                        <div className="bg-background/50 p-4 rounded-lg border border-border/70">
-                          <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
-                            Scientific Plausibility
-                          </span>
-                          <p className="text-xs text-textPrimary leading-relaxed">{critique.scientific_plausibility}</p>
-                        </div>
-                        <div className="bg-background/50 p-4 rounded-lg border border-border/70">
-                          <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
-                            Novelty Check
-                          </span>
-                          <p className="text-xs text-textPrimary leading-relaxed">{critique.novelty_check}</p>
-                        </div>
-                        <div className="bg-background/50 p-4 rounded-lg border border-border/70">
-                          <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
-                            Testability
-                          </span>
-                          <p className="text-xs text-textPrimary leading-relaxed">{critique.testability}</p>
-                        </div>
+                      {/* Combined Evaluation Summary */}
+                      <div className="bg-background/50 p-4 rounded-lg border border-border/70">
+                        <span className="text-xs font-bold text-textSecondary uppercase tracking-wider block mb-1">
+                          Summary
+                        </span>
+                        <p className="text-xs text-textPrimary leading-relaxed">
+                          {critique.summary ||
+                            [critique.scientific_plausibility, critique.novelty_check, critique.testability]
+                              .filter(Boolean)
+                              .join(' ')}
+                        </p>
                       </div>
 
                       {/* Supporting vs Contradicting Evidence */}
@@ -1443,7 +1456,10 @@ export default function TaskBoard() {
             </h2>
             <div className="flex items-center gap-3">
               <span className="text-xs px-3 py-1 bg-surface border border-border text-textSecondary rounded-full">
-                {plannerResults.refined_hypotheses?.length || 0} Refined • {plannerResults.research_plan?.methodology_phases?.length || 0} Phases
+                {plannerResults.refined_hypotheses?.length || 0} Refined
+                {plannerResults.research_plan
+                  ? ` • ${plannerResults.research_plan.methodology_phases?.length || 0} Phases`
+                  : ''}
               </span>
               {plannerResults.research_plan && (
                 <button
