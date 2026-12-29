@@ -127,7 +127,7 @@ Return valid JSON only:
 }}
 """
 
-    def generate_search_query(self, research_question: str) -> str:
+    def generate_search_query(self, research_question: str, model: str | None = None) -> str:
         """Derive an effective academic search query from the research question."""
         prompt = f"""You are an expert biomedical research assistant strictly specialized in pharmaceutical drug discovery and medicinal chemistry.
 
@@ -144,7 +144,7 @@ Return valid JSON only:
   "keywords": "example keyword string"
 }}"""
         try:
-            res = local_llm_service.generate_json_response(prompt, enable_thinking=False)
+            res = local_llm_service.generate_json_response(prompt, enable_thinking=False, model=model)
             keywords = res.get("keywords", "").strip()
             if keywords:
                 return keywords
@@ -225,7 +225,7 @@ Return valid JSON only:
         )
 
         try:
-            raw = local_llm_service.generate_json_response(prompt, enable_thinking=False)
+            raw = local_llm_service.generate_json_response(prompt, enable_thinking=False, model=request.model)
             results = self._parse_batch_response(raw, n)
             if len(results) != n:
                 raise ValueError(f"Expected {n} results, got {len(results)}")
@@ -257,7 +257,7 @@ Return valid JSON only:
                     research_question=request.research_question,
                     paper_content=content,
                 )
-                r = local_llm_service.generate_json_response(prompt, enable_thinking=False)
+                r = local_llm_service.generate_json_response(prompt, enable_thinking=False, model=request.model)
                 summaries.append(PaperSummary(
                     filename=fm.filename, title=fm.filename,
                     source_type="uploaded", source="uploaded",
@@ -303,7 +303,7 @@ Return valid JSON only:
         )
 
         try:
-            raw = local_llm_service.generate_json_response(prompt, enable_thinking=False)
+            raw = local_llm_service.generate_json_response(prompt, enable_thinking=False, model=request.model)
             results = self._parse_batch_response(raw, n)
             if len(results) != n:
                 raise ValueError(f"Expected {n} results, got {len(results)}")
@@ -349,7 +349,7 @@ Return valid JSON only:
                     paper_title=paper["title"],
                     abstract=paper["abstract"],
                 )
-                r = local_llm_service.generate_json_response(prompt, enable_thinking=False)
+                r = local_llm_service.generate_json_response(prompt, enable_thinking=False, model=request.model)
                 summary_text = (r.get("summary") or "").strip() or (paper["abstract"][:400] + "...")
                 points = r.get("important_points") or [
                     f"Source: {source_name}",
@@ -420,7 +420,7 @@ Return valid JSON only:
         raw_papers: list = []
 
         try:
-            search_query = self.generate_search_query(request.research_question)
+            search_query = self.generate_search_query(request.research_question, model=request.model)
             logger.info(f"Generated academic search query: '{search_query}'")
 
             raw_papers = academic_search_service.search(
@@ -459,7 +459,7 @@ Return valid JSON only:
                     selected_sources=", ".join([s.upper() for s in selected_sources]),
                     paper_list=paper_descriptions,
                 )
-                synth_res = local_llm_service.generate_json_response(synth_prompt, enable_thinking=False)
+                synth_res = local_llm_service.generate_json_response(synth_prompt, enable_thinking=False, model=request.model)
                 synthesis_text = synth_res.get("synthesis", "")
             except Exception as e:
                 logger.warning(f"Synthesis generation failed: {e}")

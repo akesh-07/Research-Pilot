@@ -12,6 +12,7 @@ class HypothesisRequest(BaseModel):
     literature_synthesis: Optional[str] = ""
     num_hypotheses: Optional[int] = Field(default=4, ge=1, le=6)
     fast_mode: bool = False
+    model: Optional[str] = None
 
 
 class ResearchGap(BaseModel):

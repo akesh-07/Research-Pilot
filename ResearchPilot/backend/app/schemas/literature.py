@@ -7,6 +7,7 @@ class LiteratureRequest(BaseModel):
     uploaded_files: List[UploadedFileMeta] = []
     sources: Optional[List[str]] = ["arxiv", "pubmed", "openalex", "crossref"]
     max_web_results: Optional[int] = 4
+    model: Optional[str] = None
 
 class PaperSummary(BaseModel):
     filename: str

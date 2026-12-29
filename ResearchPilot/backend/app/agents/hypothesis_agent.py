@@ -299,7 +299,7 @@ Return valid JSON ONLY:
             )
             try:
                 raw_item = local_llm_service.generate_json_response(
-                    prompt, enable_thinking=not request.fast_mode
+                    prompt, enable_thinking=not request.fast_mode, model=request.model
                 )
                 if isinstance(raw_item, dict):
                     if "hypotheses" in raw_item and isinstance(raw_item["hypotheses"], list) and raw_item["hypotheses"]:
@@ -337,7 +337,7 @@ Return valid JSON ONLY:
                 literature_context=literature_context,
             )
             raw_analysis = local_llm_service.generate_json_response(
-                analysis_prompt, enable_thinking=enable_thinking
+                analysis_prompt, enable_thinking=enable_thinking, model=request.model
             )
             if isinstance(raw_analysis, dict):
                 gaps = self._parse_gaps(raw_analysis.get("research_gaps"))
@@ -361,7 +361,7 @@ Return valid JSON ONLY:
                 num_hypotheses=num_hypotheses,
             )
             raw_hyps = local_llm_service.generate_json_response(
-                hyp_prompt, enable_thinking=enable_thinking
+                hyp_prompt, enable_thinking=enable_thinking, model=request.model
             )
             hypotheses = self._normalize_hypotheses_list(raw_hyps)
         except Exception as exc:

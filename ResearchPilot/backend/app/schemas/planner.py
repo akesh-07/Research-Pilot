@@ -17,6 +17,7 @@ class PlannerRequest(BaseModel):
     literature_summaries: List[PaperSummary] = []
     literature_synthesis: Optional[str] = ""
     fast_mode: bool = False
+    model: Optional[str] = None
 
 
 class RefinedHypothesis(BaseModel):

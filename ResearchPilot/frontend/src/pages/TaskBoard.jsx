@@ -31,7 +31,8 @@ import {
   Layers,
   ArrowRightCircle,
   Zap,
-  Timer
+  Timer,
+  Cpu
 } from 'lucide-react';
 import api from '../services/api';
 
@@ -225,7 +226,8 @@ export default function TaskBoard() {
           literature_summaries: combinedSummaries,
           literature_synthesis: litData?.synthesis || '',
           num_hypotheses: 4,
-          fast_mode: fastMode
+          fast_mode: fastMode,
+          model: researchContext?.model || null
         };
         const hypResponse = await api.post('/hypothesis/generate', hypPayload);
         hypData = hypResponse.data;
@@ -259,7 +261,8 @@ export default function TaskBoard() {
           research_gaps: hypData?.research_gaps || [],
           literature_summaries: combinedSummaries,
           literature_synthesis: litData?.synthesis || '',
-          fast_mode: fastMode
+          fast_mode: fastMode,
+          model: researchContext?.model || null
         };
         const criticResponse = await api.post('/critic/evaluate', criticPayload);
         criticData = criticResponse.data;
@@ -298,7 +301,8 @@ export default function TaskBoard() {
           top_recommended_hypothesis_id: criticData?.top_recommended_hypothesis_id || null,
           literature_summaries: combinedSummaries,
           literature_synthesis: litData?.synthesis || '',
-          fast_mode: fastMode
+          fast_mode: fastMode,
+          model: researchContext?.model || null
         };
         const plannerResponse = await api.post('/planner/refine-and-plan', plannerPayload);
         const plannerDuration = getNowMs() - plannerStart;
@@ -475,8 +479,13 @@ export default function TaskBoard() {
             <h1 className="text-3xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-primary to-purple-400">
               {initialWorkflow.workflow_name}
             </h1>
-            <p className="text-textSecondary text-sm flex items-center gap-2 mt-1">
+            <p className="text-textSecondary text-sm flex flex-wrap items-center gap-2 mt-1">
               <ListChecks className="w-4 h-4" /> {initialWorkflow.agent_tasks.length} tasks in pipeline
+              {researchContext?.model && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-surface border border-border text-xs font-mono text-primary">
+                  <Cpu className="w-3 h-3" /> {researchContext.model}
+                </span>
+              )}
             </p>
           </div>
         </div>

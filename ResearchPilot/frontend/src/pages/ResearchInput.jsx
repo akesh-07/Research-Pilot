@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useForm } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';
-import { UploadCloud, Loader2, Globe, Check, BookOpen } from 'lucide-react';
+import { UploadCloud, Loader2, Globe, Check, BookOpen, Cpu, RefreshCw } from 'lucide-react';
 import api from '../services/api';
 
 const nowMs = () => Date.now();
@@ -46,7 +46,48 @@ export default function ResearchInput() {
   const [loading, setLoading] = useState(false);
   const [files, setFiles] = useState([]);
   const [selectedSources, setSelectedSources] = useState(['arxiv', 'pubmed', 'openalex', 'crossref']);
+  const [availableModels, setAvailableModels] = useState([]);
+  const [selectedModel, setSelectedModel] = useState('google_txgemma-9b-chat');
+  const [modelsLoading, setModelsLoading] = useState(false);
+  const [lmStudioReachable, setLmStudioReachable] = useState(true);
   const navigate = useNavigate();
+
+  const applyModelsResponse = useCallback((res) => {
+    const models = res.data?.models || [];
+    setAvailableModels(models);
+    setLmStudioReachable(Boolean(res.data?.lm_studio_reachable));
+    if (res.data?.active_model) {
+      setSelectedModel(res.data.active_model);
+    } else if (models.length > 0) {
+      setSelectedModel(prev => (models.some(m => m.key === prev) ? prev : models[0].key));
+    }
+  }, []);
+
+  const fetchModels = useCallback(async () => {
+    setModelsLoading(true);
+    try {
+      const res = await api.get('/models');
+      applyModelsResponse(res);
+    } catch (err) {
+      console.error('Failed to fetch LM Studio models:', err);
+      setLmStudioReachable(false);
+    } finally {
+      setModelsLoading(false);
+    }
+  }, [applyModelsResponse]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.get('/models')
+      .then((res) => {
+        if (!cancelled) applyModelsResponse(res);
+      })
+      .catch((err) => {
+        console.error('Failed to fetch LM Studio models:', err);
+        if (!cancelled) setLmStudioReachable(false);
+      });
+    return () => { cancelled = true; };
+  }, [applyModelsResponse]);
 
   const toggleSource = (sourceId) => {
     setSelectedSources(prev => {
@@ -97,7 +138,8 @@ export default function ResearchInput() {
         goals: data.goals,
         constraints: data.constraints,
         sources: selectedSources,
-        uploaded_files: uploadRes.data.uploaded_files
+        uploaded_files: uploadRes.data.uploaded_files,
+        model: selectedModel
       };
 
       const supervisorRes = await api.post('/supervisor/tasks', supervisorPayload);
@@ -221,6 +263,81 @@ export default function ResearchInput() {
           </div>
           <p className="text-[11px] text-textSecondary">
             The Literature Agent will fetch papers exclusively from your checked sources and synthesize the cross-database findings.
+          </p>
+        </div>
+
+        {/* Local AI Model Selection (LM Studio) */}
+        <div className="space-y-3 pt-2">
+          <div className="flex items-center justify-between">
+            <label className="block text-sm font-semibold text-textPrimary flex items-center gap-2">
+              <Cpu className="w-4 h-4 text-primary" />
+              Local AI Model (LM Studio)
+              <span className="text-xs font-normal text-textSecondary">
+                {lmStudioReachable ? '(Auto-eject & load for 6 GB VRAM)' : '(LM Studio offline — default list)'}
+              </span>
+            </label>
+            <button
+              type="button"
+              onClick={fetchModels}
+              disabled={modelsLoading}
+              className="flex items-center gap-1 text-xs text-primary hover:text-primaryHover font-medium transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${modelsLoading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {availableModels.map((model) => {
+              const isSelected = selectedModel === model.key;
+              return (
+                <div
+                  key={model.key}
+                  onClick={() => setSelectedModel(model.key)}
+                  className={`p-3.5 rounded-xl border transition-all duration-200 cursor-pointer flex items-start gap-3 select-none ${
+                    isSelected
+                      ? 'bg-surface/90 border-primary shadow-md shadow-primary/10'
+                      : 'bg-background/40 border-border opacity-75 hover:opacity-100 hover:border-border/80'
+                  }`}
+                >
+                  <div
+                    className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center border transition-colors shrink-0 ${
+                      isSelected ? 'bg-primary border-primary text-white' : 'border-border bg-surface'
+                    }`}
+                  >
+                    {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 mb-1">
+                      <span className="font-semibold text-sm text-white truncate">{model.display_name}</span>
+                      {model.is_loaded && (
+                        <span className="text-[10px] px-2 py-0.5 rounded-full border bg-emerald-500/20 text-emerald-300 border-emerald-500/40">
+                          Loaded
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-textSecondary">
+                      {model.params_string && (
+                        <span className="px-1.5 py-0.5 rounded bg-surface border border-border">{model.params_string}</span>
+                      )}
+                      {model.quantization && (
+                        <span className="px-1.5 py-0.5 rounded bg-surface border border-border">{model.quantization}</span>
+                      )}
+                      {model.size_gb && (
+                        <span className="px-1.5 py-0.5 rounded bg-surface border border-border">{model.size_gb} GB</span>
+                      )}
+                      <span className="px-1.5 py-0.5 rounded bg-surface border border-border">
+                        {model.supports_thinking ? 'Thinking' : 'Direct Chat'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-textSecondary">
+            If your chosen model is not currently loaded, ResearchPilot automatically unloads the previous model from VRAM before loading it.
           </p>
         </div>
 

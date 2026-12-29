@@ -295,7 +295,7 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
             )
             try:
                 raw_item = local_llm_service.generate_json_response(
-                    prompt, enable_thinking=not request.fast_mode
+                    prompt, enable_thinking=not request.fast_mode, model=request.model
                 )
                 if isinstance(raw_item, dict):
                     if "critiques" in raw_item and isinstance(raw_item["critiques"], list) and raw_item["critiques"]:
@@ -345,7 +345,7 @@ Return valid JSON ONLY (keep fields concise, 1-2 sentences each):
                 hypotheses_block=hypotheses_block,
             )
             raw_batch = local_llm_service.generate_json_response(
-                prompt, enable_thinking=enable_thinking
+                prompt, enable_thinking=enable_thinking, model=request.model
             )
             critiques_by_id, overall_summary = self._extract_batch_critiques(
                 raw_batch, request.hypotheses

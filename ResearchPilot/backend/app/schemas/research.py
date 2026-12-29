@@ -19,3 +19,4 @@ class SupervisorRequest(BaseModel):
     constraints: Optional[str] = None
     sources: Optional[List[str]] = []
     uploaded_files: List[UploadedFileMeta] = []
+    model: Optional[str] = None

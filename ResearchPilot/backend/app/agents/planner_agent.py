@@ -275,7 +275,7 @@ Return valid JSON ONLY:
             )
             try:
                 raw_item = local_llm_service.generate_json_response(
-                    prompt, enable_thinking=not request.fast_mode
+                    prompt, enable_thinking=not request.fast_mode, model=request.model
                 )
                 if isinstance(raw_item, dict):
                     if (
@@ -408,7 +408,7 @@ Return valid JSON ONLY:
                     literature_synthesis=synthesis_text[:1200],
                 )
                 raw_refine = local_llm_service.generate_json_response(
-                    refine_prompt, enable_thinking=enable_thinking
+                    refine_prompt, enable_thinking=enable_thinking, model=request.model
                 )
                 refined_by_id, overall_summary = self._extract_refined_batch(
                     raw_refine, sorted_hyps
@@ -466,7 +466,7 @@ Return valid JSON ONLY:
             literature_brief=self._build_literature_brief(request.literature_summaries, synthesis_text),
         )
         raw_plan = local_llm_service.generate_json_response(
-            plan_prompt, enable_thinking=enable_thinking
+            plan_prompt, enable_thinking=enable_thinking, model=request.model
         )
         research_plan = self._parse_research_plan(raw_plan, request, primary_refined)
 

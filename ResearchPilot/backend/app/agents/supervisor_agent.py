@@ -71,7 +71,9 @@ Expected JSON Output Format (Do not output anything else):
             uploaded_files=file_metadata_str
         )
         
-        response_dict = local_llm_service.generate_json_response(prompt, enable_thinking=False)
+        response_dict = local_llm_service.generate_json_response(
+            prompt, enable_thinking=False, model=request.model
+        )
         # Parse it into the Pydantic schema
         return SupervisorResponse(**response_dict)
 
